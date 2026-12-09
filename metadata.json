@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Forecast",
+  "description": "Probabilistic forecasting and scenario calibration workbench powered by base-rate analysis, Bayesian updating, and live evidence grounding.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
