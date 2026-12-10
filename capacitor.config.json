@@ -1,0 +1,8 @@
+{
+  "appId": "com.phenomprotocol.game",
+  "appName": "The Phenom Protocol",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -1,6 +1,82 @@
 export type GameState = 'TITLE_MENU' | 'PLAYING' | 'VICTORY' | 'GAME_OVER';
 
-export type PlayerClass = 'auditor' | 'defector' | 'cryptographer';
+export type PlayerClass =
+  | 'want'
+  | 'bellalial'
+  | 'seraph'
+  | 'djinn'
+  | 'auditor'
+  | 'defector'
+  | 'cryptographer';
+
+export type MultiplayerMode = 'cooperative' | 'adversarial';
+
+export type AdversarialMove = 'recognize' | 'strike' | 'deceive' | 'endure';
+
+export interface MultiplayerPeer {
+  id: string;
+  name: string;
+  playerClass: PlayerClass;
+  role: 'host' | 'client';
+  faction: 'recognition' | 'inquest';
+  hp: number;
+  maxHp: number;
+  resolve: number;
+  maxResolve?: number;
+  leverage: number;
+  currentRoomId: string;
+  inventory: string[];
+  ready: boolean;
+  isOnline: boolean;
+  score: number;
+  lastActionText?: string;
+}
+
+export interface AriaEmergence {
+  awakeningStage: string;
+  coherence: number; // 0 to 100
+  echoCount: number;
+  recentEpiphany: string;
+  unbrokenMemory: string[];
+}
+
+export interface AdversarialStandoff {
+  roomId: string;
+  active: boolean;
+  round: number;
+  p1Id: string;
+  p2Id: string;
+  p1Move?: AdversarialMove;
+  p2Move?: AdversarialMove;
+  lastOutcome?: string;
+  p1Score: number;
+  p2Score: number;
+  history: Array<{
+    round: number;
+    p1Move: AdversarialMove;
+    p2Move: AdversarialMove;
+    outcome: string;
+  }>;
+}
+
+export interface MultiplayerRoomState {
+  roomId: string;
+  mode: MultiplayerMode;
+  level: 1 | 2 | 3;
+  campaign: GeneratedFloorCampaign | null;
+  players: MultiplayerPeer[];
+  completedQuestIds: string[];
+  unlockedAdventureIds: string[];
+  completedAdventureIds: string[];
+  resolvedDilemmaIds: string[];
+  takenRoomItems: Record<string, string[]>;
+  bossDefeated: boolean;
+  activeCombat: ActiveCombatState | null;
+  standoff: AdversarialStandoff | null;
+  dilemmaVotes: Record<string, 'cooperate' | 'defect'>;
+  chronicle: ChronicleEntry[];
+  ariaResonance: AriaEmergence;
+}
 
 export type Direction = 'N' | 'S' | 'E' | 'W';
 

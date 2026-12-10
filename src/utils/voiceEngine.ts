@@ -1,4 +1,5 @@
 import { NarratorVoice, VoiceEngineMode } from '../types/phenom';
+import { getApiEndpoint } from './apiConfig';
 
 type SpeakingListener = (speaking: boolean) => void;
 
@@ -119,7 +120,7 @@ class VoiceEngine {
         const controller = new AbortController();
         this.currentAbort = controller;
 
-        const response = await fetch('/api/phenom/speak', {
+        const response = await fetch(getApiEndpoint('/api/phenom/speak'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,

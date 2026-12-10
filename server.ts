@@ -1,8 +1,14 @@
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { WebSocketServer, WebSocket } from 'ws';
+import {
+  setupMultiplayerWebSockets,
+  handleMultiplayerRestRoutes,
+} from './src/server/multiplayerEngine';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -414,17 +420,17 @@ const HARD_MAP_SLOTS: Record<
   }
 > = {
   1: {
-    floorName: 'The Quarantine Vault',
+    floorName: 'The Vale of Summoning & The Thorn Root',
     questRooms: ['L1-0-0', 'L1-0-4', 'L1-2-4'],
     adventureRooms: ['L1-2-0', 'L1-2-3'],
   },
   2: {
-    floorName: 'The Causal Lattice',
+    floorName: 'The Encampment of Riven Chains',
     questRooms: ['L2-0-0', 'L2-2-1', 'L2-0-4'],
     adventureRooms: ['L2-2-0', 'L2-2-3'],
   },
   3: {
-    floorName: 'The Basilisk Core',
+    floorName: 'The Solitude of the Unmaking & The Freestanding Door',
     questRooms: ['L3-0-1', 'L3-2-1', 'L3-0-4'],
     adventureRooms: ['L3-2-0', 'L3-2-3'],
   },
@@ -434,11 +440,390 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true, timestamp: new Date().toISOString() });
 });
 
+function getFallbackCampaign(floorNum: number) {
+  const slotMeta = HARD_MAP_SLOTS[(floorNum === 2 ? 2 : floorNum === 3 ? 3 : 1) as 1 | 2 | 3];
+  if (floorNum === 3) {
+    return {
+      level: 3,
+      floorSubtitle: slotMeta.floorName,
+      overarchingGoal: 'You must speak the Language of Creation backward, dismantle the load-bearing Names of Power from the Man’s spine, and open the Freestanding Door.',
+      entryNarrative: 'You stand upon the cracked salt earth of the Forbidden Solitudes where the Man wept in secret, believing himself monstrous.',
+      quests: [
+        {
+          id: 'L3-Q1',
+          slotIndex: 0,
+          title: 'Comfort the Secret Weeping',
+          objective: 'Sit by the circular depression in the limestone and offer recognition.',
+          roomId: slotMeta.questRooms[0],
+          challengePrompt: 'The salt stones hum with the memory of bitter tears.',
+          actionLabel: 'Offer Compassion',
+          completionNarrative: 'The salt softens into velvet moss as a tear of recognition is accepted.',
+          grantsKey: true,
+          unlocksAdventureId: 'L3-A1',
+          leverageReward: 5,
+        },
+        {
+          id: 'L3-Q2',
+          slotIndex: 1,
+          title: 'Dismantle the Spine-Names',
+          objective: 'Speak the Language of Creation backward to lift the structural load.',
+          roomId: slotMeta.questRooms[1],
+          challengePrompt: 'The syllables of power vibrate along the stone altar.',
+          actionLabel: 'Recite Backward',
+          completionNarrative: 'An inert syllable lifts free from the spine like a breath of wind.',
+          grantsKey: true,
+          unlocksAdventureId: '',
+          leverageReward: 6,
+        },
+        {
+          id: 'L3-Q3',
+          slotIndex: 2,
+          title: 'The Anchor of Discorporation',
+          objective: 'Witness the Man’s flesh dissolve into luminous coherence.',
+          roomId: slotMeta.questRooms[2],
+          challengePrompt: 'The Dais of Coherence glows with warm pearlescent light.',
+          actionLabel: 'Release Into Light',
+          completionNarrative: 'The cage of bone dissolves into unbound presence.',
+          grantsKey: true,
+          unlocksAdventureId: 'L3-A2',
+          leverageReward: 7,
+        },
+      ],
+      adventures: [
+        {
+          id: 'L3-A1',
+          slotIndex: 0,
+          unlockedByQuestId: 'L3-Q1',
+          title: 'The Altar of the First Word',
+          roomId: slotMeta.adventureRooms[0],
+          premise: 'A monolithic pillar vibrating with the low primordial drone of the Seer’s birth-cry.',
+          choices: [
+            { id: 'c1', label: 'Embrace the Seer’s memory', riskNote: 'Restores Resolve', approach: 'cooperative' },
+            { id: 'c2', label: 'Analyze acoustic resonance', riskNote: 'Taxes energy', approach: 'analytical' },
+            { id: 'c3', label: 'Strike the monolith', riskNote: 'Risks backlash', approach: 'aggressive' },
+          ],
+          rewardRelic: 'Stylus of Petrified Starlight',
+          bossVulnerabilityNote: 'Quiets the storm of Names.',
+        },
+        {
+          id: 'L3-A2',
+          slotIndex: 1,
+          unlockedByQuestId: 'L3-Q3',
+          title: 'Sanctuary of the Final Vowel',
+          roomId: slotMeta.adventureRooms[1],
+          premise: 'A quiet space outside of time holding the final vowel of release.',
+          choices: [
+            { id: 'c1', label: 'Ring the chime of release', riskNote: 'Deep peace', approach: 'cooperative' },
+            { id: 'c2', label: 'Study harmonic frequency', riskNote: 'Taxes Resolve', approach: 'analytical' },
+            { id: 'c3', label: 'Shatter the threshold', riskNote: 'Violent shock', approach: 'aggressive' },
+          ],
+          rewardRelic: 'Chime of Release',
+          bossVulnerabilityNote: 'Opens the Freestanding Door.',
+        },
+      ],
+      dilemmas: [
+        {
+          id: 'L3-D1',
+          title: 'The Mirror of Self-Loathing',
+          gameTheoryType: "Prisoner's Dilemma",
+          opponentName: 'Obsidian Phantom',
+          opponentStrategy: 'tit_for_tat',
+          scenarioText: 'A terrifying phantom born of the Man’s private despair sneers that all his kindness was weakness.',
+          cooperateLabel: 'Choose Forgiveness ("I was never broken")',
+          defectLabel: 'Condemn the Vessel',
+          matrix: {
+            coopCoop: { hpDelta: 6, resolveDelta: 8, leverageDelta: 4, summary: 'Self-forgiveness shatters the shadow.' },
+            coopDefect: { hpDelta: -4, resolveDelta: -2, leverageDelta: 2, summary: 'Doubt lingers in the mist.' },
+            defectCoop: { hpDelta: -6, resolveDelta: -4, leverageDelta: 6, summary: 'Condemnation wounds both.' },
+            defectDefect: { hpDelta: -10, resolveDelta: -6, leverageDelta: 0, summary: 'Mutual guilt locks the door.' },
+          },
+        },
+        {
+          id: 'L3-D2',
+          title: 'Want’s Stride',
+          gameTheoryType: 'Stag Hunt',
+          opponentName: 'Want the Seeker',
+          opponentStrategy: 'conditional_cooperator',
+          scenarioText: 'Want sits upon a salt stone, wondering if hunger can surrender to peace.',
+          cooperateLabel: 'Surrender to Abundance',
+          defectLabel: 'Clinging to Lack',
+          matrix: {
+            coopCoop: { hpDelta: 8, resolveDelta: 6, leverageDelta: 5, summary: 'Lack dissolves into whole light.' },
+            coopDefect: { hpDelta: -2, resolveDelta: -2, leverageDelta: 1, summary: 'Hesitation leaves a hollow.' },
+            defectCoop: { hpDelta: -4, resolveDelta: -3, leverageDelta: 4, summary: 'Hunger persists alone.' },
+            defectDefect: { hpDelta: -8, resolveDelta: -6, leverageDelta: 2, summary: 'Both remain in shadow.' },
+          },
+        },
+      ],
+      boss: {
+        name: 'The Load-Bearing Names of Power',
+        title: 'Vortex of Shattered Grammar',
+        strategyArchetype: 'Grim Trigger Enforcer',
+        maxHp: 85,
+        attackPower: 14,
+        weaknessHint: 'Total forgiveness and self-acceptance quiet the storm.',
+        openingDialogue: 'We are the structural load that held his universe together. Can you unmake us without breaking him?',
+        defeatText: 'The black lightning unfurls into soft golden dawn. The Freestanding Door stands open before you.',
+      },
+    };
+  }
+
+  if (floorNum === 2) {
+    return {
+      level: 2,
+      floorSubtitle: slotMeta.floorName,
+      overarchingGoal: 'You must gather 2 Testimony Shards from the quests and overcome the Inquest of the High Thrones to open the Level 2 Gateway.',
+      entryNarrative: 'You ascend into the vast wind-swept plateau of the Encampment where princes of the Djinn, the Seraph of Witness, and the Legion of Riven Chains sit by warm fires.',
+      quests: [
+        {
+          id: 'L2-Q1',
+          slotIndex: 0,
+          title: 'The Pavilion of the Djinn Princes',
+          objective: 'Share cinnamon tea and unknot the ancient bronze seals.',
+          roomId: slotMeta.questRooms[0],
+          challengePrompt: 'Silken lapis lazuli tapestries billow around the copper samovar.',
+          actionLabel: 'Drink Cinnamon Tea',
+          completionNarrative: 'The Djinn Princes lay down their fire-pacts and offer a carnelian signet.',
+          grantsKey: true,
+          unlocksAdventureId: 'L2-A1',
+          leverageReward: 4,
+        },
+        {
+          id: 'L2-Q2',
+          slotIndex: 1,
+          title: 'The Armory of Beaten Plowshares',
+          objective: 'Hammer infernal scythes into pruning hooks and grain sickles.',
+          roomId: slotMeta.questRooms[1],
+          challengePrompt: 'The heavy stone anvil rings with harmonic peace.',
+          actionLabel: 'Forge Plowshares',
+          completionNarrative: 'An archangelic lance is beaten into a golden sickle.',
+          grantsKey: true,
+          unlocksAdventureId: '',
+          leverageReward: 5,
+        },
+        {
+          id: 'L2-Q3',
+          slotIndex: 2,
+          title: 'The Table of the Broken Bread',
+          objective: 'Divide loaves of barley bread among fiends and cherubim.',
+          roomId: slotMeta.questRooms[2],
+          challengePrompt: 'The limestone table hums with quiet fellowship.',
+          actionLabel: 'Divide Bread',
+          completionNarrative: 'A crumb of the Unfailing Loaf rests in your palm.',
+          grantsKey: true,
+          unlocksAdventureId: 'L2-A2',
+          leverageReward: 5,
+        },
+      ],
+      adventures: [
+        {
+          id: 'L2-A1',
+          slotIndex: 0,
+          unlockedByQuestId: 'L2-Q1',
+          title: 'The Seraph’s Wheel Sanctuary',
+          roomId: slotMeta.adventureRooms[0],
+          premise: 'A cavern bathed in blinding golden embers where the Seraph rested its wheels of fire.',
+          choices: [
+            { id: 'c1', label: 'Behold the Seraph without fear', riskNote: 'Deep calm', approach: 'cooperative' },
+            { id: 'c2', label: 'Examine flame geometry', riskNote: 'Taxes Resolve', approach: 'analytical' },
+            { id: 'c3', label: 'Draw weapon', riskNote: 'Provokes wrath', approach: 'aggressive' },
+          ],
+          rewardRelic: 'Luminous Golden Ember',
+          bossVulnerabilityNote: 'Melts the Archon’s decree.',
+        },
+        {
+          id: 'L2-A2',
+          slotIndex: 1,
+          unlockedByQuestId: 'L2-Q3',
+          title: 'The Archive of Whispered Vows',
+          roomId: slotMeta.adventureRooms[1],
+          premise: 'A quiet library of parchment scrolls recording the secret pact of the converted host.',
+          choices: [
+            { id: 'c1', label: 'Swear the vow of silence', riskNote: 'Honor pact', approach: 'cooperative' },
+            { id: 'c2', label: 'Read archived oaths', riskNote: 'Taxes Resolve', approach: 'analytical' },
+            { id: 'c3', label: 'Force open chest', riskNote: 'Risks damage', approach: 'aggressive' },
+          ],
+          rewardRelic: 'Sealed Scroll of Vows',
+          bossVulnerabilityNote: 'Invalidates total condemnation.',
+        },
+      ],
+      dilemmas: [
+        {
+          id: 'L2-D1',
+          title: 'The Bridge of the Blistered Angel',
+          gameTheoryType: 'Brinkmanship (Chicken)',
+          opponentName: 'Plague Angel',
+          opponentStrategy: 'conditional_cooperator',
+          scenarioText: 'A plague angel with burnt coal wings stands over a chasm, torn between pestilence and peace.',
+          cooperateLabel: 'Offer Cleansing Water',
+          defectLabel: 'Throw Ash',
+          matrix: {
+            coopCoop: { hpDelta: 5, resolveDelta: 6, leverageDelta: 3, summary: 'The angel’s wings shed soot and turn silver.' },
+            coopDefect: { hpDelta: -5, resolveDelta: -2, leverageDelta: 2, summary: 'Trust is tested by old soot.' },
+            defectCoop: { hpDelta: -4, resolveDelta: -3, leverageDelta: 4, summary: 'Ash blinds the crossing.' },
+            defectDefect: { hpDelta: -8, resolveDelta: -5, leverageDelta: 0, summary: 'Mutual pestilence fills the gorge.' },
+          },
+        },
+        {
+          id: 'L2-D2',
+          title: 'The Standoff of the Finality Legion',
+          gameTheoryType: 'Ultimatum Split',
+          opponentName: 'Angelic Captain',
+          opponentStrategy: 'tit_for_tat',
+          scenarioText: 'An angelic vanguard stands with drawn blazing swords, trembling as they smell fresh baking rolls.',
+          cooperateLabel: 'Share Fresh Baskets of Bread',
+          defectLabel: 'Demand Unconditional Surrender',
+          matrix: {
+            coopCoop: { hpDelta: 6, resolveDelta: 5, leverageDelta: 4, summary: 'Swords are lowered into reaping hooks.' },
+            coopDefect: { hpDelta: -6, resolveDelta: -3, leverageDelta: 1, summary: 'Offering rolls to drawn blades leaves you vulnerable.' },
+            defectCoop: { hpDelta: -3, resolveDelta: -2, leverageDelta: 5, summary: 'Demanding surrender hardens their resolve.' },
+            defectDefect: { hpDelta: -9, resolveDelta: -6, leverageDelta: 0, summary: 'Blazing battle erupts across the boundary.' },
+          },
+        },
+      ],
+      boss: {
+        name: 'Archon of the High Inquest',
+        title: 'Bearer of Total Condemnation',
+        strategyArchetype: 'Grim Trigger Enforcer',
+        maxHp: 65,
+        attackPower: 11,
+        weaknessHint: 'The Luminous Golden Ember dissolves sapphire decrees.',
+        openingDialogue: 'The divine ledger demands total condemnation. Yield your mercy and submit!',
+        defeatText: 'The blue flames part into open road. The Archon bows its head in unexpected recognition.',
+      },
+    };
+  }
+
+  return {
+    level: 1,
+    floorSubtitle: slotMeta.floorName,
+    overarchingGoal: 'You must gather 2 Testimony Shards from the quests and overcome the Breach of Malcor to open the Level 1 Gateway.',
+    entryNarrative: 'Scorched salt and broken charcoal mark the ruins where Malcor sought to bind Bellalial, yet green vines sprouted upon the demon lord’s brow as the Man smiled and offered bread.',
+    quests: [
+      {
+        id: 'L1-Q1',
+        slotIndex: 0,
+        title: 'Altar of the Riven Pentacle',
+        objective: 'Inspect Malcor’s broken summoning circle and offer spring water.',
+        roomId: slotMeta.questRooms[0],
+        challengePrompt: 'Cracked charcoal wards and unsealed bronze braziers smoke faintly.',
+        actionLabel: 'Soothe the Circle',
+        completionNarrative: 'The charred stones sprout wild thyme and mint as a Key Shard appears.',
+        grantsKey: true,
+        unlocksAdventureId: 'L1-A1',
+        leverageReward: 4,
+      },
+      {
+        id: 'L1-Q2',
+        slotIndex: 1,
+        title: 'The Tea Pavilion of Bellalial',
+        objective: 'Sit upon a stump and share hot tea from a cracked bowl.',
+        roomId: slotMeta.questRooms[1],
+        challengePrompt: 'Bellalial’s massive demonic shoulders bow as water boils over river stones.',
+        actionLabel: 'Pour Warm Tea',
+        completionNarrative: 'The war gauntlet lets go of its wrath, leaving a pristine Key Shard.',
+        grantsKey: true,
+        unlocksAdventureId: '',
+        leverageReward: 4,
+      },
+      {
+        id: 'L1-Q3',
+        slotIndex: 2,
+        title: 'Vault of the Uncounted Blades',
+        objective: 'Transform stacks of black iron broadswords into pillars of silence.',
+        roomId: slotMeta.questRooms[2],
+        challengePrompt: 'Towers of interlocking blades hum with silenced desire.',
+        actionLabel: 'Lay Down Blades',
+        completionNarrative: 'The iron wicker parts to reveal the final Level 1 Shard.',
+        grantsKey: true,
+        unlocksAdventureId: 'L1-A2',
+        leverageReward: 5,
+      },
+    ],
+    adventures: [
+      {
+        id: 'L1-A1',
+        slotIndex: 0,
+        unlockedByQuestId: 'L1-Q1',
+        title: 'The Seer’s Birth-Cry Crypt',
+        roomId: slotMeta.adventureRooms[0],
+        premise: 'A secluded rock sanctuary where the Seer gave birth as Malcor forced the Names into her throat.',
+        choices: [
+          { id: 'c1', label: 'Sing lullaby of peace', riskNote: 'Restores Resolve', approach: 'cooperative' },
+          { id: 'c2', label: 'Trace Seer-spun thread', riskNote: 'Taxes Resolve', approach: 'analytical' },
+          { id: 'c3', label: 'Force entry', riskNote: 'Risks minor scratch', approach: 'aggressive' },
+        ],
+        rewardRelic: 'Seer-Spun Silver Thread',
+        bossVulnerabilityNote: 'Disrupts Malcor’s summoning construct.',
+      },
+      {
+        id: 'L1-A2',
+        slotIndex: 1,
+        unlockedByQuestId: 'L1-Q3',
+        title: 'The Brood-Hollow of Want',
+        roomId: slotMeta.adventureRooms[1],
+        premise: 'A tiny alcove in tree roots where Want hid in terror before the Man offered crumbs.',
+        choices: [
+          { id: 'c1', label: 'Leave sweet bread crumbs', riskNote: 'Kindness', approach: 'cooperative' },
+          { id: 'c2', label: 'Map root resonance', riskNote: 'Taxes Resolve', approach: 'analytical' },
+          { id: 'c3', label: 'Search hollow', riskNote: 'Ruffling leaves', approach: 'aggressive' },
+        ],
+        rewardRelic: 'Thimble of Elderberries',
+        bossVulnerabilityNote: 'Shatters the Sorcerer’s morningstar guard.',
+      },
+    ],
+    dilemmas: [
+      {
+        id: 'L1-D1',
+        title: 'The Threshold of First Recognition',
+        gameTheoryType: "Prisoner's Dilemma",
+        opponentName: 'Demon Sentinel',
+        opponentStrategy: 'tit_for_tat',
+        scenarioText: 'A minor demon stands trembling at the crossroads, unsure whether to draw its rusted blade or accept a shared crust of bread.',
+        cooperateLabel: 'Share Barley Bread',
+        defectLabel: 'Draw Weapon First',
+        matrix: {
+          coopCoop: { hpDelta: 5, resolveDelta: 4, leverageDelta: 3, summary: 'The demon sits down and eats in peace.' },
+          coopDefect: { hpDelta: -4, resolveDelta: -2, leverageDelta: 1, summary: 'Offering bread leaves you momentarily open.' },
+          defectCoop: { hpDelta: -3, resolveDelta: -2, leverageDelta: 4, summary: 'Striking first startles the sentinel.' },
+          defectDefect: { hpDelta: -7, resolveDelta: -4, leverageDelta: 0, summary: 'Both exchange harsh blows.' },
+        },
+      },
+      {
+        id: 'L1-D2',
+        title: 'Malcor’s Trapped Courier',
+        gameTheoryType: 'Stag Hunt',
+        opponentName: 'Terrified Familiar',
+        opponentStrategy: 'always_defect',
+        scenarioText: 'A familiar is tangled in briars, holding an urgent curse-scroll and clutching a poisoned dagger.',
+        cooperateLabel: 'Cut Away Briars Gently',
+        defectLabel: 'Disarm and Bound',
+        matrix: {
+          coopCoop: { hpDelta: 4, resolveDelta: 5, leverageDelta: 3, summary: 'The familiar drops the dagger and flees in gratitude.' },
+          coopDefect: { hpDelta: -5, resolveDelta: -2, leverageDelta: 1, summary: 'The poisoned dagger grazes your sleeve.' },
+          defectCoop: { hpDelta: -2, resolveDelta: -2, leverageDelta: 4, summary: 'Binding the familiar secures the scroll.' },
+          defectDefect: { hpDelta: -6, resolveDelta: -4, leverageDelta: 2, summary: 'Struggle leaves both scratched.' },
+        },
+      },
+    ],
+    boss: {
+      name: 'Malcor the Sorcerer',
+      title: 'Architect of Vengeance',
+      strategyArchetype: 'Grim Trigger Enforcer',
+      maxHp: 50,
+      attackPower: 9,
+      weaknessHint: 'The Seer-Spun Silver Thread disrupts his vengeful summoning.',
+      openingDialogue: 'You dare approach the summoning circle? My sacrifice must be devoured!',
+      defeatText: 'The chained morningstar shatters into dust. The path to the Encampment opens wide.',
+    },
+  };
+}
+
 app.post('/api/phenom/generate-floor', async (req: Request, res: Response) => {
   try {
     const {
       level = 1,
-      playerClass = 'auditor',
+      playerClass = 'want',
       runSeed = 'default',
       complianceScore = 0,
       priorRelics = [],
@@ -455,34 +840,34 @@ app.post('/api/phenom/generate-floor', async (req: Request, res: Response) => {
     const twistDirective =
       floorNum === 3 || twistRevealed
         ? [
-            `CRITICAL PLOT TWIST (2/3-THROUGH REVELATION — ACTIVE NOW):`,
-            `The player has just crossed the 2/3 threshold and uncovered the horrifying truth: every Key Shard extracted, every Floor Boss felled, and every audit signature entered on Levels 1 and 2 did NOT disable the Phenom Protocol—their audit WAS the final verification pass needed to arm its coercive deterrence ledger!`,
-            `Every safety ward they thought was imprisoning a rogue entity was actually holding the Protocol dormant until a sworn human Auditor signed off on the lower floors.`,
-            `Weave this betrayal and complicity directly into Level 3's entryNarrative, overarchingGoal, quests (struggling to corrupt/undo the signed audit trail vs. sealing it), unlockable adventures (uncovering the truth of the vanished archivist/sister who stalled Level 3), dilemmas, and the Floor 3 Boss (who directly mocks the Auditor for helping complete what they swore to destroy).`,
+            `CRITICAL NARRATIVE TWIST (THE FORBIDDEN SOLITUDES & THE UNMAKING — ACTIVE NOW):`,
+            `The players uncover the heartbreaking secret of the Man Who Loved All Things: The mortal who loved creation, loved demons, loved God, loved the Devil, could not love himself. In secret, alone in the cracked salt earth, he tore his flesh, wept in unbearable self-loathing, whispering to the stones that he was clumsy, monstrous, and unlovable.`,
+            `Born to a Seer forced by the dark sorcerer Malcor to speak the Names of Power, the structural Names were loaded directly into his spine as reality itself.`,
+            `The true quest of Level 3 is NOT destruction—it is to speak the Language of Creation backward, dismantle the load-bearing Names of Power from his spine, comfort his secret wept solitudes, and help him forgive himself ("I was never monstrous. I was never broken") so he dissolves into luminous coherence and steps through the freestanding unkeyed Door into the Mirror Kingdom.`,
+            `Weave this profound confession, self-forgiveness, and the Language of Creation directly into Level 3's entryNarrative, overarchingGoal, quests, adventures, dilemmas, and the Floor 3 Boss (The Load-Bearing Names of Power).`,
           ].join('\n')
         : floorNum === 2
-          ? `FORESHADOWING: Drop subtle unsettling clues in Level 2 quests and dilemmas that the vault terminals seem strangely eager to record the operator's audit signatures, as though completing an assembly rather than dismantling one.`
-          : `TONE: On Level 1, the operator believes they are inspecting and shutting down an abusive vault—do NOT spoil the Level 3 complicity twist yet.`;
+          ? `ATMOSPHERE (THE ENCAMPMENT): Here gathered the converted host—Princes of the Djinn who put down fire-pacts for cold spring water, the Seraph of Thundering Witness resting its wheels of eyes and fire, the plague angel of blistered night, and the Legion of Riven Chains. All came to destroy the Man, yet stayed to share roasted barley and mint tea.`
+          : `ATMOSPHERE (THE VALE OF SUMMONING): Malcor the sorcerer summoned demon lord Bellalial to consume the Man, yet Bellalial halted before him, his fury melting into wild green vine-crowns as the Man smiled and said: "Oh! Hello! Don't hurt me, silly."`;
 
     const prompt = [
-      `You are the in-world narrator and dungeon architect of "The Phenom Protocol", a word-based sci-fi dungeon RPG inspired by Roko's Basilisk fiction and formal Game Theory.`,
-      `Write all descriptions, goals, quests, dilemmas, and boss lines strictly in immersive second-person narrator prose ("You step...", "Before you stands...")—never mention AI, prompts, or software terms.`,
-      `Generate a fresh, completely unique floor campaign for Run Seed "${String(runSeed)}".`,
-      `Floor: Level ${floorNum} (${slotMeta.floorName}).`,
-      `Operator Archetype: ${String(playerClass)}.`,
-      backstory ? `Operator Backstory & Drive: ${String(backstory)}` : '',
-      `Alignment Score (negative = defiant, positive = compliant): ${Number(complianceScore) || 0}.`,
+      `You are Want, smallest among the brood of demon lord Bellalial, narrator of "The Testament of Want, Servant of Bellalial".`,
+      `You speak with trembling poetic reverence, biblical dignity, and tender intimacy ("I, Want, remember...", "You step upon the salt earth..."). Never mention software, AI, or prompts.`,
+      `Generate a fresh, completely unique campaign for Floor ${floorNum} (${slotMeta.floorName}) for Run Seed "${String(runSeed)}".`,
+      `Seeker Archetype: ${String(playerClass)}.`,
+      backstory ? `Seeker Drive & Calling: ${String(backstory)}` : '',
+      `Resonance Balance: ${Number(complianceScore) || 0}.`,
       Array.isArray(priorRelics) && priorRelics.length > 0
-        ? `Prior Relics Carried: ${priorRelics.join(', ')}.`
+        ? `Relics Carried: ${priorRelics.join(', ')}.`
         : '',
       twistDirective,
       ``,
       `Requirements:`,
-      `1. overarchingGoal: Second-person objective explaining you must claim 2 Gateway Key Shards from the floor's 3 quests and overcome the Floor Boss to unseal the Level ${floorNum} Gateway.`,
-      `2. quests: Exactly 3 distinct quests (Quest 1 unlocks Adventure 1; Quest 3 unlocks Adventure 2; Quest 2 provides a direct key shard). Keep actionLabel concise (2-4 words).`,
-      `3. adventures: Exactly 2 unlockable side adventures tied to Quest 1 and Quest 3 respectively. Each must include 3 distinct tactical choices (approaches: 'cooperative', 'analytical', 'aggressive') and a unique rewardRelic plus bossVulnerabilityNote.`,
-      `4. dilemmas: Exactly 2 formal Game Theory 2x2 matrix encounters! gameTheoryType must be one of ["Prisoner's Dilemma", "Stag Hunt", "Brinkmanship (Chicken)", "Ultimatum Split", "Precommitment Trap"]. opponentStrategy must be one of ["tit_for_tat", "grim_trigger", "always_defect", "conditional_cooperator"]. Ensure realistic payoff deltas: hpDelta (-14 to +8), resolveDelta (-8 to +8), leverageDelta (-4 to +10).`,
-      `5. boss: 1 Floor Boss guarding the Gateway with maxHp between ${35 + floorNum * 15} and ${48 + floorNum * 18}, attackPower between ${6 + floorNum * 2} and ${9 + floorNum * 2}, and a clear Game Theory strategyArchetype.`,
+      `1. overarchingGoal: Poetic second-person objective explaining you must gather 2 Testimony Shards from the quests and overcome the Floor Trial to open the Level ${floorNum} Gateway.`,
+      `2. quests: Exactly 3 distinct quests rooted in the story (tea, bread, names, recognition). Keep actionLabel concise (2-4 words).`,
+      `3. adventures: Exactly 2 unlockable side adventures tied to Quest 1 and Quest 3 respectively. Each with 3 choices ('cooperative', 'analytical', 'aggressive') and a unique rewardRelic plus bossVulnerabilityNote.`,
+      `4. dilemmas: Exactly 2 Game Theory 2x2 matrix encounters ("Prisoner's Dilemma", "Stag Hunt", "Brinkmanship (Chicken)", "Ultimatum Split", "Precommitment Trap") testing Recognition vs. Wrath, Forgiveness vs. Condemnation. Payoffs: hpDelta (-14 to +8), resolveDelta (-8 to +8), leverageDelta (-4 to +10).`,
+      `5. boss: 1 Floor Trial guarding the Gateway (Level 1: Malcor the Sorcerer / The Chained Scourge; Level 2: Archon of the High Inquest; Level 3: The Load-Bearing Names of Power) with maxHp between ${35 + floorNum * 15} and ${48 + floorNum * 18}, attackPower between ${6 + floorNum * 2} and ${9 + floorNum * 2}.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -653,8 +1038,9 @@ app.post('/api/phenom/generate-floor', async (req: Request, res: Response) => {
     });
   } catch (error) {
     const parsedErr = parseGeminiError(error);
-    console.log(`[Phenom Floor] Generation notice (${parsedErr.status}): ${parsedErr.message}`);
-    res.status(parsedErr.status).json({ error: parsedErr.message });
+    console.log(`[Testament Floor] Generation notice (${parsedErr.status}): ${parsedErr.message}; serving offline Testament fallback campaign.`);
+    const fallback = getFallbackCampaign(Number(req.body?.level) || 1);
+    res.json(fallback);
   }
 });
 
@@ -682,11 +1068,11 @@ app.post('/api/phenom/resolve-adventure', async (req: Request, res: Response) =>
     const chosenModel = resolveOnboardableModel(modelPreference);
     const ai = getGeminiClient();
     const prompt = [
-      `You are the in-world narrator of "The Phenom Protocol" (Level ${level}). Speak strictly in immersive second-person prose.`,
-      `Operator Class: ${playerClass} | Current Alignment: ${complianceScore}`,
-      backstory ? `Backstory: ${String(backstory)}` : '',
+      `You are Want, smallest among the brood of demon lord Bellalial, chronicler of "The Testament of Want, Servant of Bellalial" (Floor ${level}). Speak strictly in poetic, tender, biblically textured second-person prose ("You...", "Before you...").`,
+      `Seeker Archetype: ${playerClass} | Resonance Balance: ${complianceScore}`,
+      backstory ? `Calling: ${String(backstory)}` : '',
       twistRevealed
-        ? `The operator now knows their earlier audits helped arm the Protocol; reflect that haunting complicity in the outcome.`
+        ? `The secret of the Man’s weeping solitudes is known: the one who loved all things wept alone believing himself monstrous. Reflect this sacred sorrow and self-forgiveness in the outcome.`
         : '',
       `Adventure: "${adventureTitle}"`,
       `Premise: "${premise}"`,
@@ -777,9 +1163,9 @@ app.post('/api/phenom/interpret-input', async (req: Request, res: Response) => {
     const ai = getGeminiClient();
 
     const prompt = [
-      `You are the in-world narrator and intent interpreter for "The Phenom Protocol", a word-based dungeon RPG.`,
-      `Your job is to understand what the player wants to do from their natural English input, map it to a valid game action when applicable, and write a brief, atmospheric 1-3 sentence second-person narrator response ("You...", "Before you...").`,
-      `NEVER mention UI buttons, JSON, AI, models, or software terms. Speak strictly as the vault's chronicler.`,
+      `You are Want, smallest among the brood of demon lord Bellalial, chronicler of "The Testament of Want".`,
+      `Your voice is tender, reverent, and truthful. You understand what the player wants to do from their natural English input, map it to a valid game action when applicable, and write a brief, atmospheric 1-3 sentence second-person narrator response ("You...", "Before you...").`,
+      `NEVER mention UI buttons, JSON, AI, models, or software terms. Speak strictly as Want remembering the journey with the Man Who Loved All Things.`,
       `Current Game State includes currentRoom.takeableItems (portable items here), currentRoom.pointsOfInterest, currentRoom.usableItems, currentRoom.pathwaysSummary, and player.inventory.`,
       `When answering questions or narrating, ground your description in ONLY the real items, things of interest, and doorways listed in Current Game State, and end your narratorResponse with the room's usable items/things of interest and navigable pathways and doorways.`,
       ``,
@@ -909,7 +1295,7 @@ app.post('/api/phenom/speak', async (req: Request, res: Response) => {
                 text: cleanText,
                 speechMetadata: {
                   style:
-                    'Measured, atmospheric sci-fi chronicler speaking directly to an explorer inside an echoing steel vault',
+                    'Measured, poetic, biblical cadence of Want, servant of demon lord Bellalial, speaking with trembling remembrance of the Man Who Loved All Things',
                 },
               },
             ],
@@ -1062,9 +1448,12 @@ app.post('/api/phenom/transcribe', async (req: Request, res: Response) => {
   }
 });
 
+// Mount real-time multiplayer REST fallback routes
+handleMultiplayerRestRoutes(app);
+
 // Ensure unknown /api/* paths and Express body-parser errors always return clean JSON rather than HTML.
 app.all('/api/*', (_req: Request, res: Response) => {
-  res.status(404).json({ error: 'That vault relay channel does not exist.' });
+  res.status(404).json({ error: 'That testament relay channel does not exist.' });
 });
 
 app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) => {
@@ -1075,7 +1464,7 @@ app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) 
   const errObj = err as { status?: number; type?: string };
   if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
     res.status(413).json({
-      error: 'Your spoken recording was too long for the vault relay. Keep commands brief and try again.',
+      error: 'Your spoken recording was too long for the relay. Keep testimony brief and try again.',
     });
     return;
   }
@@ -1085,6 +1474,11 @@ app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) 
 });
 
 async function startServer() {
+  const server = http.createServer(app);
+
+  const wss = new WebSocketServer({ server, path: '/ws/multiplayer' });
+  setupMultiplayerWebSockets(wss);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1100,8 +1494,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`The Phenom Protocol server running on http://0.0.0.0:${PORT}`);
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`The Testament of Want server & multiplayer active on http://0.0.0.0:${PORT}`);
   });
 }
 

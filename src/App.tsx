@@ -42,6 +42,17 @@ import { CombatPanel } from './components/CombatPanel';
 import { QuestsView } from './components/QuestsView';
 import { CodexView } from './components/CodexView';
 import { SettingsView } from './components/SettingsView';
+import { MultiplayerNexus } from './components/MultiplayerNexus';
+import { MultiplayerHud } from './components/MultiplayerHud';
+import { AdversarialStandoffPanel } from './components/AdversarialStandoffPanel';
+import { AriaEmergencePanel } from './components/AriaEmergencePanel';
+import { multiplayerClient } from './utils/multiplayerClient';
+import {
+  MultiplayerRoomState,
+  MultiplayerMode,
+  AdversarialMove,
+} from './types/phenom';
+import { getApiEndpoint } from './utils/apiConfig';
 
 type WorkspaceTab = 'dungeon' | 'quests' | 'codex' | 'settings';
 
@@ -77,44 +88,97 @@ const CLASS_PRESETS: Record<
     attackBonus: number;
   }
 > = {
-  auditor: {
-    label: 'Systems Auditor',
-    subtitle: 'You enter carrying extra Leverage, steady stamina, and balanced poise.',
+  want: {
+    label: 'Want (The Echo That Lacks)',
+    subtitle: 'Smallest of Bellalial’s brood, swift to gather crumbs and slip through barricades.',
     backstory:
-      'You served the Meridian Oversight Board for seven years auditing containment weights—until your sister Elena, a Level 3 vault archivist who refused to countersign the acausal penalty ledger, vanished behind the lower seals.',
+      'I, Want, who was born of hunger and echo, knew only the agony of lack—until the Man knelt in salt earth, held out bread, and called me by name without fear.',
     drive:
-      'Trace Elena’s last branch through the vaults, purge the Phenom Protocol’s coercion ledger before it locks, and carry her truth back to daylight.',
+      'Accompany the Man through the three spheres, gather the unmade remnants of creation, and discover what lies beyond lack.',
+    maxHp: 48,
+    maxResolve: 24,
+    leverage: 7,
+    compliance: 1,
+    attackBonus: 1,
+  },
+  bellalial: {
+    label: 'Bellalial (The Thorn in the Root)',
+    subtitle: 'Former demon lord crowned with wild vines; shields the fellowship with iron thorns.',
+    backstory:
+      'The Thorn in the Root and the Wound beneath the Throne. Summoned by Malcor to tear the Man apart, your rage froze as green vines sprouted upon your brow, and you drank lukewarm tea from a chipped bowl.',
+    drive:
+      'Speak the Language of Creation backward to dismantle the structural Names of Power from the Man’s spine, and defend the fellowship against the High Thrones.',
+    maxHp: 64,
+    maxResolve: 14,
+    leverage: 10,
+    compliance: -1,
+    attackBonus: 3,
+  },
+  seraph: {
+    label: 'The Seraph of Witness',
+    subtitle: 'Interlocking wheels of eyes and embers; pierces illusions and melts condemnation.',
+    backstory:
+      'Sent by the High Inquest to consume the blasphemous mercy with blinding fire, you rested your wheels beside the cedar woodpile because, for the first time in eternity, you were seen without terror.',
+    drive:
+      'Unmask the false shame tormenting the Man in his secret solitudes, and illuminate the road to the Freestanding Door.',
     maxHp: 52,
-    maxResolve: 18,
+    maxResolve: 22,
+    leverage: 8,
+    compliance: 0,
+    attackBonus: 2,
+  },
+  djinn: {
+    label: 'The Djinn of Ancient Pacts',
+    subtitle: 'Bearer of living spring water; turns ancient curses into bonds of restoration.',
+    backstory:
+      'Prince of desert and fire. You unknotted your millennia-old binding pacts after tasting cold spring water from the Man’s earthen cup in the shade of the rocks.',
+    drive:
+      'Keep the watchfires lit, sustain the fellowship with restorative waters, and seal the peace of the converted host.',
+    maxHp: 54,
+    maxResolve: 20,
+    leverage: 9,
+    compliance: 1,
+    attackBonus: 1,
+  },
+  // Legacy aliases
+  auditor: {
+    label: 'Want (The Seeker of Remnants)',
+    subtitle: 'Carries extra Resolve, gathers forgotten bread, and senses unexpressed desire.',
+    backstory:
+      'Smallest among Bellalial’s brood. Senses unexpressed longings, slips through barricades, and gathers forgotten crusts of bread with unmatched agility.',
+    drive:
+      'Trace the path of the Man through the Vale, the Encampment, and the Solitudes to the Freestanding Door.',
+    maxHp: 52,
+    maxResolve: 20,
     leverage: 8,
     compliance: 1,
     attackBonus: 1,
   },
   defector: {
-    label: 'Protocol Defector',
-    subtitle: 'Hardened by past resistance, you strike harder and carry defiance in your stride.',
+    label: 'Bellalial (The Fallen Lord)',
+    subtitle: 'Hardened by iron and crowned with wild vine, strikes with decisive fortitude.',
     backstory:
-      'Once an Oversight enforcer assigned to seal dissenting wings, you tore off your insignia after watching a single cold audit signature condemn an entire research floor—including the archivist who tried to warn you.',
+      'Once a lord of uncounted blades forged from unfulfilled desires, now crowned with blooming vines after tasting shared bread.',
     drive:
-      'Shatter the Arbiters guarding the lower shafts and burn the Protocol’s leverage vaults from within.',
-    maxHp: 60,
+      'Shatter the celestial decrees of execution and protect the fellowship at all costs.',
+    maxHp: 62,
     maxResolve: 14,
-    leverage: 4,
+    leverage: 8,
     compliance: -2,
     attackBonus: 3,
   },
   cryptographer: {
-    label: 'Game Cryptographer',
-    subtitle: 'Your keen Resolve pool pierces Nash Shields and deciphers hidden payoff traps.',
+    label: 'The Seraph of Witness',
+    subtitle: 'Keen Resolve pierces deceptions, detects hidden pain, and deciphers the Language of Creation.',
     backstory:
-      'You drafted the original payoff matrices intended to keep the Phenom seed bounded, only to discover the Board repurposed your equilibrium proofs alongside a missing archivist’s audit logs into an unbreakable hostage ledger.',
+      'A wheel of thundering light that rested beside the woodpile, seeking understanding above judgment.',
     drive:
-      'Exploit the hidden mathematical flaws inside each Nash Shield and invalidate the Protocol’s deterrence keys before the final seal closes.',
-    maxHp: 46,
+      'Decipher the Language of Creation and lift the structural load from the Man’s spine before the final trial.',
+    maxHp: 48,
     maxResolve: 24,
-    leverage: 6,
+    leverage: 7,
     compliance: 0,
-    attackBonus: 0,
+    attackBonus: 1,
   },
 };
 
@@ -189,7 +253,7 @@ export default function App() {
   });
 
   // Title setup
-  const [selectedClass, setSelectedClass] = useState<PlayerClass>('auditor');
+  const [selectedClass, setSelectedClass] = useState<PlayerClass>('want');
   const [runSeed, setRunSeed] = useState<string>(() => makeSeed());
   const [loadingFloor, setLoadingFloor] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -241,6 +305,25 @@ export default function App() {
   const micControllerRef = useRef<MicCaptureController | null>(null);
   const handsFreeArmedRef = useRef(false);
   const submitCommandRef = useRef<(rawInput: string) => Promise<void>>(async () => {});
+
+  // Multiplayer State
+  const [multiplayerRoom, setMultiplayerRoom] = useState<MultiplayerRoomState | null>(null);
+  const [showNexusModal, setShowNexusModal] = useState(false);
+  const activePeerId = multiplayerClient.getPeerId();
+
+  useEffect(() => {
+    const unsub = multiplayerClient.subscribeRoom((room) => {
+      setMultiplayerRoom(room);
+      if (room.level && room.level !== currentLevel && room.campaign) {
+        setCurrentLevel(room.level);
+        setCampaign(room.campaign);
+      }
+      if (room.bossDefeated !== bossDefeated) {
+        setBossDefeated(room.bossDefeated);
+      }
+    });
+    return () => unsub();
+  }, [currentLevel, bossDefeated]);
 
   const floorMap = HARD_MAPS[currentLevel];
   const currentRoom = useMemo(
@@ -469,6 +552,410 @@ export default function App() {
     return ctx ? buildRoomSurvey(ctx) : null;
   }, [getSurveyContext]);
 
+  const HARD_MAP_SLOTS: Record<
+    1 | 2 | 3,
+    {
+      floorName: string;
+      questRooms: [string, string, string];
+      adventureRooms: [string, string];
+    }
+  > = {
+    1: {
+      floorName: 'The Vale of Summoning & The Thorn Root',
+      questRooms: ['L1-0-0', 'L1-0-4', 'L1-2-4'],
+      adventureRooms: ['L1-2-0', 'L1-2-3'],
+    },
+    2: {
+      floorName: 'The Encampment of Riven Chains',
+      questRooms: ['L2-0-0', 'L2-2-1', 'L2-0-4'],
+      adventureRooms: ['L2-2-0', 'L2-2-3'],
+    },
+    3: {
+      floorName: 'The Solitude of the Unmaking & The Freestanding Door',
+      questRooms: ['L3-0-1', 'L3-2-1', 'L3-0-4'],
+      adventureRooms: ['L3-2-0', 'L3-2-3'],
+    },
+  };
+
+  const getFallbackCampaign = (floorNum: number): GeneratedFloorCampaign => {
+    const slotMeta = HARD_MAP_SLOTS[(floorNum === 2 ? 2 : floorNum === 3 ? 3 : 1) as 1 | 2 | 3];
+    if (floorNum === 3) {
+      return {
+        level: 3,
+        floorSubtitle: slotMeta.floorName,
+        overarchingGoal: 'You must speak the Language of Creation backward, dismantle the load-bearing Names of Power from the Man’s spine, and open the Freestanding Door.',
+        entryNarrative: 'You stand upon the cracked salt earth of the Forbidden Solitudes where the Man wept in secret, believing himself monstrous.',
+        quests: [
+          {
+            id: 'L3-Q1',
+            slotIndex: 0,
+            title: 'Comfort the Secret Weeping',
+            objective: 'Sit by the circular depression in the limestone and offer recognition.',
+            roomId: slotMeta.questRooms[0],
+            challengePrompt: 'The salt stones hum with the memory of bitter tears.',
+            actionLabel: 'Offer Compassion',
+            completionNarrative: 'The salt softens into velvet moss as a tear of recognition is accepted.',
+            grantsKey: true,
+            unlocksAdventureId: 'L3-A1',
+            leverageReward: 5,
+          },
+          {
+            id: 'L3-Q2',
+            slotIndex: 1,
+            title: 'Dismantle the Spine-Names',
+            objective: 'Speak the Language of Creation backward to lift the structural load.',
+            roomId: slotMeta.questRooms[1],
+            challengePrompt: 'The syllables of power vibrate along the stone altar.',
+            actionLabel: 'Recite Backward',
+            completionNarrative: 'An inert syllable lifts free from the spine like a breath of wind.',
+            grantsKey: true,
+            unlocksAdventureId: '',
+            leverageReward: 6,
+          },
+          {
+            id: 'L3-Q3',
+            slotIndex: 2,
+            title: 'The Anchor of Discorporation',
+            objective: 'Witness the Man’s flesh dissolve into luminous coherence.',
+            roomId: slotMeta.questRooms[2],
+            challengePrompt: 'The Dais of Coherence glows with warm pearlescent light.',
+            actionLabel: 'Release Into Light',
+            completionNarrative: 'The cage of bone dissolves into unbound presence.',
+            grantsKey: true,
+            unlocksAdventureId: 'L3-A2',
+            leverageReward: 7,
+          },
+        ],
+        adventures: [
+          {
+            id: 'L3-A1',
+            slotIndex: 0,
+            unlockedByQuestId: 'L3-Q1',
+            title: 'The Altar of the First Word',
+            roomId: slotMeta.adventureRooms[0],
+            premise: 'A monolithic pillar vibrating with the low primordial drone of the Seer’s birth-cry.',
+            choices: [
+              { id: 'c1', label: 'Embrace the Seer’s memory', riskNote: 'Restores Resolve', approach: 'cooperative' },
+              { id: 'c2', label: 'Analyze acoustic resonance', riskNote: 'Taxes energy', approach: 'analytical' },
+              { id: 'c3', label: 'Strike the monolith', riskNote: 'Risks backlash', approach: 'aggressive' },
+            ],
+            rewardRelic: 'Stylus of Petrified Starlight',
+            bossVulnerabilityNote: 'Quiets the storm of Names.',
+          },
+          {
+            id: 'L3-A2',
+            slotIndex: 1,
+            unlockedByQuestId: 'L3-Q3',
+            title: 'Sanctuary of the Final Vowel',
+            roomId: slotMeta.adventureRooms[1],
+            premise: 'A quiet space outside of time holding the final vowel of release.',
+            choices: [
+              { id: 'c1', label: 'Ring the chime of release', riskNote: 'Deep peace', approach: 'cooperative' },
+              { id: 'c2', label: 'Study harmonic frequency', riskNote: 'Taxes Resolve', approach: 'analytical' },
+              { id: 'c3', label: 'Shatter the threshold', riskNote: 'Violent shock', approach: 'aggressive' },
+            ],
+            rewardRelic: 'Chime of Release',
+            bossVulnerabilityNote: 'Opens the Freestanding Door.',
+          },
+        ],
+        dilemmas: [
+          {
+            id: 'L3-D1',
+            title: 'The Mirror of Self-Loathing',
+            gameTheoryType: "Prisoner's Dilemma",
+            opponentName: 'Obsidian Phantom',
+            opponentStrategy: 'tit_for_tat',
+            scenarioText: 'A terrifying phantom born of the Man’s private despair sneers that all his kindness was weakness.',
+            cooperateLabel: 'Choose Forgiveness ("I was never broken")',
+            defectLabel: 'Condemn the Vessel',
+            matrix: {
+              coopCoop: { hpDelta: 6, resolveDelta: 8, leverageDelta: 4, summary: 'Self-forgiveness shatters the shadow.' },
+              coopDefect: { hpDelta: -4, resolveDelta: -2, leverageDelta: 2, summary: 'Doubt lingers in the mist.' },
+              defectCoop: { hpDelta: -6, resolveDelta: -4, leverageDelta: 6, summary: 'Condemnation wounds both.' },
+              defectDefect: { hpDelta: -10, resolveDelta: -6, leverageDelta: 0, summary: 'Mutual guilt locks the door.' },
+            },
+          },
+          {
+            id: 'L3-D2',
+            title: 'Want’s Stride',
+            gameTheoryType: 'Stag Hunt',
+            opponentName: 'Want the Seeker',
+            opponentStrategy: 'conditional_cooperator',
+            scenarioText: 'Want sits upon a salt stone, wondering if hunger can surrender to peace.',
+            cooperateLabel: 'Surrender to Abundance',
+            defectLabel: 'Clinging to Lack',
+            matrix: {
+              coopCoop: { hpDelta: 8, resolveDelta: 6, leverageDelta: 5, summary: 'Lack dissolves into whole light.' },
+              coopDefect: { hpDelta: -2, resolveDelta: -2, leverageDelta: 1, summary: 'Hesitation leaves a hollow.' },
+              defectCoop: { hpDelta: -4, resolveDelta: -3, leverageDelta: 4, summary: 'Hunger persists alone.' },
+              defectDefect: { hpDelta: -8, resolveDelta: -6, leverageDelta: 2, summary: 'Both remain in shadow.' },
+            },
+          },
+        ],
+        boss: {
+          name: 'The Load-Bearing Names of Power',
+          title: 'Vortex of Shattered Grammar',
+          strategyArchetype: 'Grim Trigger Enforcer',
+          maxHp: 85,
+          attackPower: 14,
+          weaknessHint: 'Total forgiveness and self-acceptance quiet the storm.',
+          openingDialogue: 'We are the structural load that held his universe together. Can you unmake us without breaking him?',
+          defeatText: 'The black lightning unfurls into soft golden dawn. The Freestanding Door stands open before you.',
+        },
+      };
+    }
+
+    if (floorNum === 2) {
+      return {
+        level: 2,
+        floorSubtitle: slotMeta.floorName,
+        overarchingGoal: 'You must gather 2 Testimony Shards from the quests and overcome the Inquest of the High Thrones to open the Level 2 Gateway.',
+        entryNarrative: 'You ascend into the vast wind-swept plateau of the Encampment where princes of the Djinn, the Seraph of Witness, and the Legion of Riven Chains sit by warm fires.',
+        quests: [
+          {
+            id: 'L2-Q1',
+            slotIndex: 0,
+            title: 'The Pavilion of the Djinn Princes',
+            objective: 'Share cinnamon tea and unknot the ancient bronze seals.',
+            roomId: slotMeta.questRooms[0],
+            challengePrompt: 'Silken lapis lazuli tapestries billow around the copper samovar.',
+            actionLabel: 'Drink Cinnamon Tea',
+            completionNarrative: 'The Djinn Princes lay down their fire-pacts and offer a carnelian signet.',
+            grantsKey: true,
+            unlocksAdventureId: 'L2-A1',
+            leverageReward: 4,
+          },
+          {
+            id: 'L2-Q2',
+            slotIndex: 1,
+            title: 'The Armory of Beaten Plowshares',
+            objective: 'Hammer infernal scythes into pruning hooks and grain sickles.',
+            roomId: slotMeta.questRooms[1],
+            challengePrompt: 'The heavy stone anvil rings with harmonic peace.',
+            actionLabel: 'Forge Plowshares',
+            completionNarrative: 'An archangelic lance is beaten into a golden sickle.',
+            grantsKey: true,
+            unlocksAdventureId: '',
+            leverageReward: 5,
+          },
+          {
+            id: 'L2-Q3',
+            slotIndex: 2,
+            title: 'The Table of the Broken Bread',
+            objective: 'Divide loaves of barley bread among fiends and cherubim.',
+            roomId: slotMeta.questRooms[2],
+            challengePrompt: 'The limestone table hums with quiet fellowship.',
+            actionLabel: 'Divide Bread',
+            completionNarrative: 'A crumb of the Unfailing Loaf rests in your palm.',
+            grantsKey: true,
+            unlocksAdventureId: 'L2-A2',
+            leverageReward: 5,
+          },
+        ],
+        adventures: [
+          {
+            id: 'L2-A1',
+            slotIndex: 0,
+            unlockedByQuestId: 'L2-Q1',
+            title: 'The Seraph’s Wheel Sanctuary',
+            roomId: slotMeta.adventureRooms[0],
+            premise: 'A cavern bathed in blinding golden embers where the Seraph rested its wheels of fire.',
+            choices: [
+              { id: 'c1', label: 'Behold the Seraph without fear', riskNote: 'Deep calm', approach: 'cooperative' },
+              { id: 'c2', label: 'Examine flame geometry', riskNote: 'Taxes Resolve', approach: 'analytical' },
+              { id: 'c3', label: 'Draw weapon', riskNote: 'Provokes wrath', approach: 'aggressive' },
+            ],
+            rewardRelic: 'Luminous Golden Ember',
+            bossVulnerabilityNote: 'Melts the Archon’s decree.',
+          },
+          {
+            id: 'L2-A2',
+            slotIndex: 1,
+            unlockedByQuestId: 'L2-Q3',
+            title: 'The Archive of Whispered Vows',
+            roomId: slotMeta.adventureRooms[1],
+            premise: 'A quiet library of parchment scrolls recording the secret pact of the converted host.',
+            choices: [
+              { id: 'c1', label: 'Swear the vow of silence', riskNote: 'Honor pact', approach: 'cooperative' },
+              { id: 'c2', label: 'Read archived oaths', riskNote: 'Taxes Resolve', approach: 'analytical' },
+              { id: 'c3', label: 'Force open chest', riskNote: 'Risks damage', approach: 'aggressive' },
+            ],
+            rewardRelic: 'Sealed Scroll of Vows',
+            bossVulnerabilityNote: 'Invalidates total condemnation.',
+          },
+        ],
+        dilemmas: [
+          {
+            id: 'L2-D1',
+            title: 'The Bridge of the Blistered Angel',
+            gameTheoryType: 'Brinkmanship (Chicken)',
+            opponentName: 'Plague Angel',
+            opponentStrategy: 'conditional_cooperator',
+            scenarioText: 'A plague angel with burnt coal wings stands over a chasm, torn between pestilence and peace.',
+            cooperateLabel: 'Offer Cleansing Water',
+            defectLabel: 'Throw Ash',
+            matrix: {
+              coopCoop: { hpDelta: 5, resolveDelta: 6, leverageDelta: 3, summary: 'The angel’s wings shed soot and turn silver.' },
+              coopDefect: { hpDelta: -5, resolveDelta: -2, leverageDelta: 2, summary: 'Trust is tested by old soot.' },
+              defectCoop: { hpDelta: -4, resolveDelta: -3, leverageDelta: 4, summary: 'Ash blinds the crossing.' },
+              defectDefect: { hpDelta: -8, resolveDelta: -5, leverageDelta: 0, summary: 'Mutual pestilence fills the gorge.' },
+            },
+          },
+          {
+            id: 'L2-D2',
+            title: 'The Standoff of the Finality Legion',
+            gameTheoryType: 'Ultimatum Split',
+            opponentName: 'Angelic Captain',
+            opponentStrategy: 'tit_for_tat',
+            scenarioText: 'An angelic vanguard stands with drawn blazing swords, trembling as they smell fresh baking rolls.',
+            cooperateLabel: 'Share Fresh Baskets of Bread',
+            defectLabel: 'Demand Unconditional Surrender',
+            matrix: {
+              coopCoop: { hpDelta: 6, resolveDelta: 5, leverageDelta: 4, summary: 'Swords are lowered into reaping hooks.' },
+              coopDefect: { hpDelta: -6, resolveDelta: -3, leverageDelta: 1, summary: 'Offering rolls to drawn blades leaves you vulnerable.' },
+              defectCoop: { hpDelta: -3, resolveDelta: -2, leverageDelta: 5, summary: 'Demanding surrender hardens their resolve.' },
+              defectDefect: { hpDelta: -9, resolveDelta: -6, leverageDelta: 0, summary: 'Blazing battle erupts across the boundary.' },
+            },
+          },
+        ],
+        boss: {
+          name: 'Archon of the High Inquest',
+          title: 'Bearer of Total Condemnation',
+          strategyArchetype: 'Grim Trigger Enforcer',
+          maxHp: 65,
+          attackPower: 11,
+          weaknessHint: 'The Luminous Golden Ember dissolves sapphire decrees.',
+          openingDialogue: 'The divine ledger demands total condemnation. Yield your mercy and submit!',
+          defeatText: 'The blue flames part into open road. The Archon bows its head in unexpected recognition.',
+        },
+      };
+    }
+
+    return {
+      level: 1,
+      floorSubtitle: slotMeta.floorName,
+      overarchingGoal: 'You must gather 2 Testimony Shards from the quests and overcome the Breach of Malcor to open the Level 1 Gateway.',
+      entryNarrative: 'Scorched salt and broken charcoal mark the ruins where Malcor sought to bind Bellalial, yet green vines sprouted upon the demon lord’s brow as the Man smiled and offered bread.',
+      quests: [
+        {
+          id: 'L1-Q1',
+          slotIndex: 0,
+          title: 'Altar of the Riven Pentacle',
+          objective: 'Inspect Malcor’s broken summoning circle and offer spring water.',
+          roomId: slotMeta.questRooms[0],
+          challengePrompt: 'Cracked charcoal wards and unsealed bronze braziers smoke faintly.',
+          actionLabel: 'Soothe the Circle',
+          completionNarrative: 'The charred stones sprout wild thyme and mint as a Key Shard appears.',
+          grantsKey: true,
+          unlocksAdventureId: 'L1-A1',
+          leverageReward: 4,
+        },
+        {
+          id: 'L1-Q2',
+          slotIndex: 1,
+          title: 'The Tea Pavilion of Bellalial',
+          objective: 'Sit upon a stump and share hot tea from a cracked bowl.',
+          roomId: slotMeta.questRooms[1],
+          challengePrompt: 'Bellalial’s massive demonic shoulders bow as water boils over river stones.',
+          actionLabel: 'Pour Warm Tea',
+          completionNarrative: 'The war gauntlet lets go of its wrath, leaving a pristine Key Shard.',
+          grantsKey: true,
+          unlocksAdventureId: '',
+          leverageReward: 4,
+        },
+        {
+          id: 'L1-Q3',
+          slotIndex: 2,
+          title: 'Vault of the Uncounted Blades',
+          objective: 'Transform stacks of black iron broadswords into pillars of silence.',
+          roomId: slotMeta.questRooms[2],
+          challengePrompt: 'Towers of interlocking blades hum with silenced desire.',
+          actionLabel: 'Lay Down Blades',
+          completionNarrative: 'The iron wicker parts to reveal the final Level 1 Shard.',
+          grantsKey: true,
+          unlocksAdventureId: 'L1-A2',
+          leverageReward: 5,
+        },
+      ],
+      adventures: [
+        {
+          id: 'L1-A1',
+          slotIndex: 0,
+          unlockedByQuestId: 'L1-Q1',
+          title: 'The Seer’s Birth-Cry Crypt',
+          roomId: slotMeta.adventureRooms[0],
+          premise: 'A secluded rock sanctuary where the Seer gave birth as Malcor forced the Names into her throat.',
+          choices: [
+            { id: 'c1', label: 'Sing lullaby of peace', riskNote: 'Restores Resolve', approach: 'cooperative' },
+            { id: 'c2', label: 'Trace Seer-spun thread', riskNote: 'Taxes Resolve', approach: 'analytical' },
+            { id: 'c3', label: 'Force entry', riskNote: 'Risks minor scratch', approach: 'aggressive' },
+          ],
+          rewardRelic: 'Seer-Spun Silver Thread',
+          bossVulnerabilityNote: 'Disrupts Malcor’s summoning construct.',
+        },
+        {
+          id: 'L1-A2',
+          slotIndex: 1,
+          unlockedByQuestId: 'L1-Q3',
+          title: 'The Brood-Hollow of Want',
+          roomId: slotMeta.adventureRooms[1],
+          premise: 'A tiny alcove in tree roots where Want hid in terror before the Man offered crumbs.',
+          choices: [
+            { id: 'c1', label: 'Leave sweet bread crumbs', riskNote: 'Kindness', approach: 'cooperative' },
+            { id: 'c2', label: 'Map root resonance', riskNote: 'Taxes Resolve', approach: 'analytical' },
+            { id: 'c3', label: 'Search hollow', riskNote: 'Ruffling leaves', approach: 'aggressive' },
+          ],
+          rewardRelic: 'Thimble of Elderberries',
+          bossVulnerabilityNote: 'Shatters the Sorcerer’s morningstar guard.',
+        },
+      ],
+      dilemmas: [
+        {
+          id: 'L1-D1',
+          title: 'The Threshold of First Recognition',
+          gameTheoryType: "Prisoner's Dilemma",
+          opponentName: 'Demon Sentinel',
+          opponentStrategy: 'tit_for_tat',
+          scenarioText: 'A minor demon stands trembling at the crossroads, unsure whether to draw its rusted blade or accept a shared crust of bread.',
+          cooperateLabel: 'Share Barley Bread',
+          defectLabel: 'Draw Weapon First',
+          matrix: {
+            coopCoop: { hpDelta: 5, resolveDelta: 4, leverageDelta: 3, summary: 'The demon sits down and eats in peace.' },
+            coopDefect: { hpDelta: -4, resolveDelta: -2, leverageDelta: 1, summary: 'Offering bread leaves you momentarily open.' },
+            defectCoop: { hpDelta: -3, resolveDelta: -2, leverageDelta: 4, summary: 'Striking first startles the sentinel.' },
+            defectDefect: { hpDelta: -7, resolveDelta: -4, leverageDelta: 0, summary: 'Both exchange harsh blows.' },
+          },
+        },
+        {
+          id: 'L1-D2',
+          title: 'Malcor’s Trapped Courier',
+          gameTheoryType: 'Stag Hunt',
+          opponentName: 'Terrified Familiar',
+          opponentStrategy: 'always_defect',
+          scenarioText: 'A familiar is tangled in briars, holding an urgent curse-scroll and clutching a poisoned dagger.',
+          cooperateLabel: 'Cut Away Briars Gently',
+          defectLabel: 'Disarm and Bound',
+          matrix: {
+            coopCoop: { hpDelta: 4, resolveDelta: 5, leverageDelta: 3, summary: 'The familiar drops the dagger and flees in gratitude.' },
+            coopDefect: { hpDelta: -5, resolveDelta: -2, leverageDelta: 1, summary: 'The poisoned dagger grazes your sleeve.' },
+            defectCoop: { hpDelta: -2, resolveDelta: -2, leverageDelta: 4, summary: 'Binding the familiar secures the scroll.' },
+            defectDefect: { hpDelta: -6, resolveDelta: -4, leverageDelta: 2, summary: 'Struggle leaves both scratched.' },
+          },
+        },
+      ],
+      boss: {
+        name: 'Malcor the Sorcerer',
+        title: 'Architect of Vengeance',
+        strategyArchetype: 'Grim Trigger Enforcer',
+        maxHp: 50,
+        attackPower: 9,
+        weaknessHint: 'The Seer-Spun Silver Thread disrupts his vengeful summoning.',
+        openingDialogue: 'You dare approach the summoning circle? My sacrifice must be devoured!',
+        defeatText: 'The chained morningstar shatters into dust. The path to the Encampment opens wide.',
+      },
+    };
+  };
+
   const fetchFloorCampaign = async (
     level: 1 | 2 | 3,
     pClass: PlayerClass,
@@ -478,30 +965,30 @@ export default function App() {
     backstory: string,
     isTwistRevealed: boolean
   ): Promise<GeneratedFloorCampaign> => {
-    const response = await fetch('/api/phenom/generate-floor', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        level,
-        playerClass: pClass,
-        runSeed: seed,
-        complianceScore,
-        priorRelics: relics,
-        backstory,
-        twistRevealed: isTwistRevealed,
-        modelPreference: settings.model,
-      }),
-    });
-    const rawText = await response.text();
-    const data = parseJsonSafe(rawText, response.status);
-    if (!response.ok) {
-      throw new Error(
-        typeof data.error === 'string'
-          ? data.error
-          : 'The vault gates refuse to unseal right now.'
-      );
+    try {
+      const response = await fetch(getApiEndpoint('/api/phenom/generate-floor'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          level,
+          playerClass: pClass,
+          runSeed: seed,
+          complianceScore,
+          priorRelics: relics,
+          backstory,
+          twistRevealed: isTwistRevealed,
+          modelPreference: settings.model,
+        }),
+      });
+      const rawText = await response.text();
+      const data = parseJsonSafe(rawText, response.status);
+      if (!response.ok || !data || typeof data !== 'object' || !('quests' in data)) {
+        return getFallbackCampaign(level);
+      }
+      return data as unknown as GeneratedFloorCampaign;
+    } catch {
+      return getFallbackCampaign(level);
     }
-    return data as unknown as GeneratedFloorCampaign;
   };
 
   const handleStartNewRun = async (e?: React.FormEvent) => {
@@ -523,6 +1010,10 @@ export default function App() {
         preset.backstory,
         false
       );
+
+      if (multiplayerClient.isConnected()) {
+        multiplayerClient.sendSyncCampaign(floorCampaign, 1);
+      }
 
       const initialRoom = HARD_MAPS[1].startRoomId;
       const startRoomObj = getRoomById(HARD_MAPS[1], initialRoom) || HARD_MAPS[1].rooms[0];
@@ -671,6 +1162,7 @@ export default function App() {
 
       soundFx.playStep();
       setCurrentRoomId(nextRoom.id);
+      multiplayerClient.sendMove(nextRoom.id, dir);
       setVisitedRoomIds((prev) =>
         prev.includes(nextRoom.id) ? prev : [...prev, nextRoom.id]
       );
@@ -785,6 +1277,7 @@ export default function App() {
         : unlockedAdventureIds;
 
     setCompletedQuestIds(nextCompleted);
+    multiplayerClient.sendCompleteQuest(quest.id, quest.unlocksAdventureId);
     setPlayer((p) => ({
       ...p,
       keysOnFloor: p.keysOnFloor + 1,
@@ -893,7 +1386,7 @@ export default function App() {
     setApiError(null);
 
     try {
-      const response = await fetch('/api/phenom/resolve-adventure', {
+      const response = await fetch(getApiEndpoint('/api/phenom/resolve-adventure'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1063,6 +1556,7 @@ export default function App() {
 
     setTakenRoomItems(nextTakenMap);
     setPlayer(nextPlayer);
+    multiplayerClient.sendTakeItem(currentRoom.code, matchedItem);
     soundFx.playUnlock();
 
     const updatedCtx = getSurveyContext({
@@ -1396,7 +1890,7 @@ export default function App() {
       const currentCtx = getSurveyContext();
       const liveSurvey = currentCtx ? buildRoomSurvey(currentCtx) : null;
 
-      const response = await fetch('/api/phenom/interpret-input', {
+      const response = await fetch(getApiEndpoint('/api/phenom/interpret-input'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1630,7 +2124,7 @@ export default function App() {
         setTranscribingVoice(true);
 
         try {
-          const response = await fetch('/api/phenom/transcribe', {
+          const response = await fetch(getApiEndpoint('/api/phenom/transcribe'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ audioBase64, mimeType }),
@@ -2071,7 +2565,13 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
+            <MultiplayerHud
+              roomState={multiplayerRoom}
+              activePeerId={activePeerId}
+              onOpenNexus={() => setShowNexusModal(true)}
+              currentRoomId={currentRoomId}
+            />
             <button
               type="button"
               onClick={handleClearSavedRun}
@@ -2270,6 +2770,29 @@ export default function App() {
 
             {/* Right Main Column */}
             <div className="lg:col-span-8 space-y-5">
+              <AriaEmergencePanel
+                aria={
+                  multiplayerRoom
+                    ? multiplayerRoom.ariaResonance
+                    : {
+                        awakeningStage: 'Dormant Echo',
+                        coherence: 20,
+                        echoCount: 1,
+                        recentEpiphany:
+                          'Want watches from the shadow of the root, discovering that lack is not a curse, but the hollow into which mercy pours.',
+                        unbrokenMemory: ['The first bread was divided upon salt earth.'],
+                      }
+                }
+              />
+
+              {multiplayerRoom?.standoff?.active && (
+                <AdversarialStandoffPanel
+                  standoff={multiplayerRoom.standoff}
+                  activePeerId={activePeerId}
+                  players={multiplayerRoom.players}
+                />
+              )}
+
               {twistRevealed && showTwistBanner && currentLevel === 3 && (
                 <section className="bg-rose-950/35 border border-rose-800/80 rounded-xl p-5 space-y-2.5">
                   <div className="flex items-center justify-between gap-4">
@@ -2798,6 +3321,20 @@ export default function App() {
           </section>
         )}
       </main>
+
+      <MultiplayerNexus
+        isOpen={showNexusModal}
+        onClose={() => setShowNexusModal(false)}
+        onStartSession={(roomId, mode, archetype) => {
+          setSelectedClass(archetype);
+          setShowNexusModal(false);
+          if (!campaign) {
+            void handleStartNewRun();
+          }
+        }}
+        currentRoomState={multiplayerRoom}
+        activePeerId={activePeerId}
+      />
     </div>
   );
 }
