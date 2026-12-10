@@ -214,8 +214,24 @@ class MultiplayerClient {
     this.sendAction('boss_defeated');
   }
 
-  public sendSyncCampaign(campaign: any, level: number) {
-    this.sendAction('sync_campaign', { campaign, level });
+  public sendResolveEncounter(
+    encounterId: string,
+    choiceLabel: string,
+    approach: string,
+    relic?: string,
+    coherenceDelta?: number
+  ) {
+    this.sendAction('resolve_encounter', {
+      encounterId,
+      choiceLabel,
+      approach,
+      relic,
+      coherenceDelta,
+    });
+  }
+
+  public sendSyncCampaign(campaign: any, level: number, floorMap?: any) {
+    this.sendAction('sync_campaign', { campaign, level, floorMap });
   }
 
   public sendChat(text: string) {

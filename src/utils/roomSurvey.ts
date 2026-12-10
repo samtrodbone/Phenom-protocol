@@ -18,6 +18,7 @@ export interface RoomSurveyContext {
   unlockedAdventureIds: string[];
   completedAdventureIds: string[];
   resolvedDilemmaIds: string[];
+  resolvedEncounterIds?: string[];
   takenRoomItems: Record<string, string[]>;
   shrineUsed: boolean;
   bossDefeated: boolean;
@@ -50,25 +51,25 @@ const DIRECTION_WORDS: Record<Direction, string> = {
   W: 'West',
 };
 
-function getDoorwayNoun(kind: RoomKind, locked: boolean): string {
+function getDoorwayNoun(kind: RoomKind, locked: boolean, level: 1 | 2 | 3): string {
   switch (kind) {
-    case 'adventure':
-      return locked ? 'cipher-sealed steel bulkhead' : 'unsealed steel bulkhead';
-    case 'boss':
-      return 'armored rotunda blast doors';
     case 'gateway':
-      return 'biometric elevator doorway';
+      return level === 3
+        ? 'freestanding wooden doorway into the Mirror Kingdom'
+        : 'vine-wreathed threshold archway';
+    case 'boss':
+      return 'storm-rimmed crucible arch';
     case 'shrine':
-      return 'diagnostic alcove doorway';
+      return 'warm hearth sanctuary path';
     case 'dilemma':
-      return 'toll checkpoint archway';
     case 'quest':
-      return 'fortified terminal doorway';
+    case 'adventure':
+      return locked ? 'bramble-sealed trail' : 'lantern-lit crossroads path';
     case 'start':
-      return 'airlock threshold passage';
+      return 'first threshold clearing';
     case 'corridor':
     default:
-      return 'steel corridor passage';
+      return 'open footpath';
   }
 }
 
@@ -79,9 +80,7 @@ export function buildRoomSurvey(ctx: RoomSurveyContext): RoomSurveyData {
     campaign,
     player,
     completedQuestIds,
-    unlockedAdventureIds,
-    completedAdventureIds,
-    resolvedDilemmaIds,
+    resolvedEncounterIds = [],
     takenRoomItems,
     shrineUsed,
     bossDefeated,
@@ -90,62 +89,36 @@ export function buildRoomSurvey(ctx: RoomSurveyContext): RoomSurveyData {
 
   const usableItems: string[] = [];
 
-  if (room.kind === 'quest' && room.questSlot !== undefined) {
-    const quest = campaign.quests[room.questSlot];
-    if (quest) {
-      if (completedQuestIds.includes(quest.id)) {
-        usableItems.push(`the spent "${quest.title}" terminal (Key Shard already claimed)`);
-      } else {
-        usableItems.push(
-          `the active "${quest.title}" terminal ready to "${quest.actionLabel}"`
-        );
-      }
-    }
-  }
-
-  if (room.kind === 'dilemma' && room.dilemmaSlot !== undefined) {
-    const dilemma = campaign.dilemmas[room.dilemmaSlot];
-    if (dilemma) {
-      if (resolvedDilemmaIds.includes(dilemma.id)) {
-        usableItems.push(`the settled ${dilemma.gameTheoryType} console`);
-      } else {
-        usableItems.push(
-          `the active ${dilemma.gameTheoryType} console facing ${dilemma.opponentName} (choose to cooperate or defect)`
-        );
-      }
+  if (room.encounterId && campaign.bicameralEncounters?.[room.encounterId]) {
+    const enc = campaign.bicameralEncounters[room.encounterId];
+    const resolved =
+      resolvedEncounterIds.includes(enc.id) || completedQuestIds.includes(enc.id);
+    if (resolved) {
+      usableItems.push(`the settled "${enc.title}" crossroads (${enc.heroStage} woven)`);
+    } else {
+      usableItems.push(
+        `the active Bicameral Encounter "${enc.title}" with ${enc.opponentName} (${enc.gameTheoryType} × ${enc.heroStage})`
+      );
     }
   }
 
   if (room.kind === 'shrine') {
     if (shrineUsed) {
-      usableItems.push('an empty Calibration Dispenser whose restorative mist is spent');
+      usableItems.push('the quiet hearth stones where spring water and bread were already shared');
     } else {
       usableItems.push(
-        'an active Calibration Dispenser ready to restore vitality and resolve'
+        'the living Hearth & Spring ready to restore vitality and Resolve'
       );
-    }
-  }
-
-  if (room.kind === 'adventure' && room.adventureSlot !== undefined) {
-    const adv = campaign.adventures[room.adventureSlot];
-    if (adv) {
-      if (completedAdventureIds.includes(adv.id)) {
-        usableItems.push(`the cleared "${adv.title}" cache (${adv.rewardRelic} already taken)`);
-      } else {
-        usableItems.push(
-          `the unsealed "${adv.title}" console offering three tactical approaches for ${adv.rewardRelic}`
-        );
-      }
     }
   }
 
   if (room.kind === 'boss') {
     if (combat) {
       usableItems.push(
-        `your tactical options against ${combat.bossName} (strike, analyze its shield with Resolve, spend Leverage, or guard)`
+        `your tactical options against ${combat.bossName} (strike, study pattern with Resolve, spend Leverage, or brace)`
       );
     } else if (bossDefeated) {
-      usableItems.push(`the silent wreckage of ${campaign.boss.name}`);
+      usableItems.push(`the quieted crucible where ${campaign.boss.name} yielded to peace`);
     }
   }
 
@@ -154,12 +127,12 @@ export function buildRoomSurvey(ctx: RoomSurveyContext): RoomSurveyData {
     if (ready) {
       usableItems.push(
         floorMap.level === 3
-          ? 'the unsealed Surface Extraction Gate ready to open'
-          : `the powered Descent Gateway lift ready to drop to Level ${floorMap.level + 1}`
+          ? 'the open Freestanding Door leading into the Mirror Kingdom'
+          : `the unsealed Threshold Archway leading into Sphere ${floorMap.level + 1}`
       );
     } else {
       usableItems.push(
-        `two Gateway Key Sockets (holding ${player.keysOnFloor} of ${floorMap.requiredKeysForGateway} Key Shards; Arbiter ${bossDefeated ? 'defeated' : 'still standing'})`
+        `the Threshold Seal (${player.keysOnFloor} of ${floorMap.requiredKeysForGateway} Resonance Threads woven; Crucible ${bossDefeated ? 'calmed' : 'still active'})`
       );
     }
   }
@@ -188,47 +161,33 @@ export function buildRoomSurvey(ctx: RoomSurveyContext): RoomSurveyData {
   const usableSummary =
     allInterestItems.length > 0
       ? allInterestItems.join('; ')
-      : 'bare steel plating and faint floor telemetry';
+      : 'open salt earth and faint footprints under twilight';
 
   const pathways: PathwayDetail[] = room.exits
     .map((dir): PathwayDetail | null => {
       const adj = getAdjacentRoom(floorMap, room, dir);
       if (!adj) return null;
 
-      let locked = false;
-      let lockNote: string | undefined;
-
-      if (adj.kind === 'adventure' && adj.adventureSlot !== undefined) {
-        const adv = campaign.adventures[adj.adventureSlot];
-        if (adv && !unlockedAdventureIds.includes(adv.id)) {
-          locked = true;
-          const reqQuest = campaign.quests.find((q) => q.id === adv.unlockedByQuestId);
-          lockNote = `sealed until "${reqQuest?.title || 'the floor quest'}" unlocks it`;
-        }
-      }
-
       return {
         direction: dir,
         directionWord: DIRECTION_WORDS[dir],
-        doorwayNoun: getDoorwayNoun(adj.kind, locked),
+        doorwayNoun: getDoorwayNoun(adj.kind, false, floorMap.level),
         targetName: adj.name,
         targetCode: adj.code,
-        locked,
-        lockNote,
+        locked: false,
       };
     })
     .filter((item): item is PathwayDetail => item !== null);
 
   let pathwaysSummary = '';
   if (pathways.length === 0) {
-    pathwaysSummary = 'No open doorways lead out of this chamber.';
+    pathwaysSummary = 'No open pathways lead onward from here.';
   } else {
-    const pathwayClauses = pathways.map((p) => {
-      const base = `${p.directionWord} through the ${p.doorwayNoun} to ${p.targetName}`;
-      return p.locked && p.lockNote ? `${base} (${p.lockNote})` : base;
-    });
+    const pathwayClauses = pathways.map(
+      (p) => `${p.directionWord} through the ${p.doorwayNoun} to ${p.targetName}`
+    );
     pathwaysSummary = combat
-      ? `Exits barred during combat—visible doorways lead ${pathwayClauses.join('; ')}.`
+      ? `Paths wait beyond the Crucible—visible doorways lead ${pathwayClauses.join('; ')}.`
       : `${pathwayClauses.join('; ')}.`;
   }
 
@@ -256,7 +215,6 @@ export function withRoomSurveyTail(
     return `${ctx.room.name}. ${ctx.room.description} ${formatRoomSurveyTail(ctx)}`;
   }
 
-  // Strip any partial/old pathway tail the model may have improvised so the ending is exact and never duplicated.
   const withoutExistingTail = trimmed
     .replace(
       /\s*Usable items and things of interest here:[\s\S]*$/i,

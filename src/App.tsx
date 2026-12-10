@@ -14,12 +14,17 @@ import {
 import { HARD_MAPS, getAdjacentRoom, getRoomById } from './data/hardMaps';
 import {
   ActiveCombatState,
+  AriaEmergence,
+  BicameralChoice,
+  BicameralEncounter,
   ChronicleEntry,
   Direction,
   GameSettings,
   GameState,
-  GeneratedDilemma,
   GeneratedFloorCampaign,
+  HardMapFloor,
+  LazarusBicameralState,
+  MultiplayerRoomState,
   NarratorVoice,
   PlayerClass,
   PlayerStats,
@@ -27,7 +32,7 @@ import {
 import { soundFx } from './utils/soundFx';
 import {
   MicCaptureController,
-  startMicCapture,
+  startOnboardSpeechRecognition,
   voiceEngine,
 } from './utils/voiceEngine';
 import {
@@ -36,8 +41,17 @@ import {
   RoomSurveyContext,
   withRoomSurveyTail,
 } from './utils/roomSurvey';
+import {
+  BicameralCycleInput,
+  createInitialLazarusMind,
+  runBicameralCycle,
+} from './utils/lazarusMind';
+import {
+  generateBicameralSphere,
+  interpretWithOnboardModel,
+} from './utils/onboardModel';
 import { HardMapGrid } from './components/HardMapGrid';
-import { DilemmaPanel } from './components/DilemmaPanel';
+import { BicameralEncounterPanel } from './components/BicameralEncounterPanel';
 import { CombatPanel } from './components/CombatPanel';
 import { QuestsView } from './components/QuestsView';
 import { CodexView } from './components/CodexView';
@@ -47,31 +61,42 @@ import { MultiplayerHud } from './components/MultiplayerHud';
 import { AdversarialStandoffPanel } from './components/AdversarialStandoffPanel';
 import { AriaEmergencePanel } from './components/AriaEmergencePanel';
 import { multiplayerClient } from './utils/multiplayerClient';
-import {
-  MultiplayerRoomState,
-  MultiplayerMode,
-  AdversarialMove,
-} from './types/phenom';
-import { getApiEndpoint } from './utils/apiConfig';
 
 type WorkspaceTab = 'dungeon' | 'quests' | 'codex' | 'settings';
 
-const STORAGE_KEY = 'phenom_protocol_save_v1';
-const SETTINGS_KEY = 'phenom_protocol_settings_v1';
+const STORAGE_KEY = 'testament_want_bicameral_v2';
+const SETTINGS_KEY = 'testament_want_settings_v2';
 
 const VALID_VOICES: NarratorVoice[] = ['Charon', 'Kore', 'Fenrir', 'Puck', 'Zephyr'];
 
 const DEFAULT_SETTINGS: GameSettings = {
-  model: 'gemini-3.1-flash-lite',
+  model: 'lazarus-bicameral-slm',
   muted: false,
   ambientMusic: true,
   showStrategyHints: true,
   autoScrollChronicle: true,
   voiceNarration: true,
-  voiceEngineMode: 'gemini',
+  voiceEngineMode: 'browser',
   narratorVoice: 'Charon',
   autoStopMic: true,
   handsFreeVoice: false,
+};
+
+const PRIMARY_CLASSES: PlayerClass[] = ['want', 'bellalial', 'seraph', 'djinn'];
+
+const DEFAULT_ARIA: AriaEmergence = {
+  awakeningStage: 'Dormant Echo',
+  coherence: 18,
+  echoCount: 1,
+  recentEpiphany:
+    'Want watches from the shadow of the root, discovering that lack is not a curse, but the hollow into which mercy pours.',
+  unbrokenMemory: ['The first bread was divided upon salt earth.'],
+  mood: 'awakening',
+  auraColor: '#a3b18a',
+  heroStage: 'Ordinary World',
+  dominantStrategy: 'Reciprocal Recognition (Tit-for-Tat)',
+  arbiterCounsel:
+    'Explore branching paths before committing Leverage in high-variance nodes.',
 };
 
 const CLASS_PRESETS: Record<
@@ -107,7 +132,7 @@ const CLASS_PRESETS: Record<
     backstory:
       'The Thorn in the Root and the Wound beneath the Throne. Summoned by Malcor to tear the Man apart, your rage froze as green vines sprouted upon your brow, and you drank lukewarm tea from a chipped bowl.',
     drive:
-      'Speak the Language of Creation backward to dismantle the structural Names of Power from the Man’s spine, and defend the fellowship against the High Thrones.',
+      'Speak the Language of Creation backward to release every accusing Name of Power, and defend the fellowship against the High Thrones.',
     maxHp: 64,
     maxResolve: 14,
     leverage: 10,
@@ -173,7 +198,7 @@ const CLASS_PRESETS: Record<
     backstory:
       'A wheel of thundering light that rested beside the woodpile, seeking understanding above judgment.',
     drive:
-      'Decipher the Language of Creation and lift the structural load from the Man’s spine before the final trial.',
+      'Decipher the Language of Creation and unmake the structural dread before the final trial.',
     maxHp: 48,
     maxResolve: 24,
     leverage: 7,
@@ -184,22 +209,6 @@ const CLASS_PRESETS: Record<
 
 function makeSeed(): string {
   return `PH-${Math.floor(1000 + Math.random() * 9000)}`;
-}
-
-function parseJsonSafe(rawText: string, status: number): Record<string, unknown> {
-  if (status === 413) {
-    throw new Error(
-      'Your spoken command ran too long for the vault relay. Speak a shorter phrase and try again.'
-    );
-  }
-  if (!rawText) return {};
-  try {
-    return JSON.parse(rawText) as Record<string, unknown>;
-  } catch {
-    throw new Error(
-      'Static interrupted the vault relay before a clear reply arrived. Try again in a moment.'
-    );
-  }
 }
 
 export default function App() {
@@ -214,9 +223,9 @@ export default function App() {
         const parsed = JSON.parse(saved);
         return {
           model:
-            parsed.model === 'gemini-4-hydrogen'
-              ? 'gemini-4-hydrogen'
-              : 'gemini-3.1-flash-lite',
+            parsed.model === 'lazarus-micro-slm'
+              ? 'lazarus-micro-slm'
+              : 'lazarus-bicameral-slm',
           muted: Boolean(parsed.muted),
           ambientMusic:
             parsed.ambientMusic !== undefined
@@ -234,8 +243,7 @@ export default function App() {
             parsed.voiceNarration !== undefined
               ? Boolean(parsed.voiceNarration)
               : true,
-          voiceEngineMode:
-            parsed.voiceEngineMode === 'browser' ? 'browser' : 'gemini',
+          voiceEngineMode: 'browser',
           narratorVoice: VALID_VOICES.includes(parsed.narratorVoice)
             ? parsed.narratorVoice
             : 'Charon',
@@ -264,27 +272,29 @@ export default function App() {
   const [currentLevel, setCurrentLevel] = useState<1 | 2 | 3>(1);
   const [campaign, setCampaign] = useState<GeneratedFloorCampaign | null>(null);
   const [player, setPlayer] = useState<PlayerStats>({
-    name: 'Systems Auditor',
-    playerClass: 'auditor',
-    backstory: CLASS_PRESETS.auditor.backstory,
-    drive: CLASS_PRESETS.auditor.drive,
-    hp: 52,
-    maxHp: 52,
-    resolve: 18,
-    maxResolve: 18,
-    leverage: 8,
-    complianceScore: 1,
+    name: CLASS_PRESETS.want.label,
+    playerClass: 'want',
+    backstory: CLASS_PRESETS.want.backstory,
+    drive: CLASS_PRESETS.want.drive,
+    hp: CLASS_PRESETS.want.maxHp,
+    maxHp: CLASS_PRESETS.want.maxHp,
+    resolve: CLASS_PRESETS.want.maxResolve,
+    maxResolve: CLASS_PRESETS.want.maxResolve,
+    leverage: CLASS_PRESETS.want.leverage,
+    complianceScore: CLASS_PRESETS.want.compliance,
     relics: [],
     inventory: [],
     keysOnFloor: 0,
   });
 
-  const [currentRoomId, setCurrentRoomId] = useState<string>('L1-0-2');
-  const [visitedRoomIds, setVisitedRoomIds] = useState<string[]>(['L1-0-2']);
+  const [floorMap, setFloorMap] = useState<HardMapFloor>(() => HARD_MAPS[1]);
+  const [currentRoomId, setCurrentRoomId] = useState<string>(HARD_MAPS[1].startRoomId);
+  const [visitedRoomIds, setVisitedRoomIds] = useState<string[]>([HARD_MAPS[1].startRoomId]);
   const [completedQuestIds, setCompletedQuestIds] = useState<string[]>([]);
   const [unlockedAdventureIds, setUnlockedAdventureIds] = useState<string[]>([]);
   const [completedAdventureIds, setCompletedAdventureIds] = useState<string[]>([]);
   const [resolvedDilemmaIds, setResolvedDilemmaIds] = useState<string[]>([]);
+  const [resolvedEncounterIds, setResolvedEncounterIds] = useState<string[]>([]);
   const [takenRoomItems, setTakenRoomItems] = useState<Record<string, string[]>>({});
   const [shrineUsed, setShrineUsed] = useState(false);
   const [bossDefeated, setBossDefeated] = useState(false);
@@ -306,14 +316,52 @@ export default function App() {
   const handsFreeArmedRef = useRef(false);
   const submitCommandRef = useRef<(rawInput: string) => Promise<void>>(async () => {});
 
+  // Bicameral LazarusMind & Living ARIA State (single-player + fallback)
+  const [localAria, setLocalAria] = useState<AriaEmergence>(DEFAULT_ARIA);
+  const [lazarusMind, setLazarusMind] = useState<LazarusBicameralState | null>(null);
+  const localAriaRef = useRef<AriaEmergence>(DEFAULT_ARIA);
+  localAriaRef.current = localAria;
+  const lazarusMindRef = useRef<LazarusBicameralState | null>(null);
+  lazarusMindRef.current = lazarusMind;
+
   // Multiplayer State
   const [multiplayerRoom, setMultiplayerRoom] = useState<MultiplayerRoomState | null>(null);
   const [showNexusModal, setShowNexusModal] = useState(false);
   const activePeerId = multiplayerClient.getPeerId();
 
+  const effectiveMind = multiplayerRoom?.lazarusMind ?? lazarusMind;
+  const effectiveAria = multiplayerRoom?.ariaResonance ?? localAria;
+
+  const triggerBicameralPulse = useCallback((params: BicameralCycleInput) => {
+    const res = runBicameralCycle(
+      lazarusMindRef.current ?? undefined,
+      localAriaRef.current,
+      params
+    );
+    lazarusMindRef.current = res.mind;
+    localAriaRef.current = res.aria;
+    setLazarusMind(res.mind);
+    setLocalAria(res.aria);
+    return res;
+  }, []);
+
   useEffect(() => {
     const unsub = multiplayerClient.subscribeRoom((room) => {
       setMultiplayerRoom(room);
+      if (room.lazarusMind) {
+        lazarusMindRef.current = room.lazarusMind;
+        setLazarusMind(room.lazarusMind);
+      }
+      if (room.ariaResonance) {
+        localAriaRef.current = room.ariaResonance;
+        setLocalAria(room.ariaResonance);
+      }
+      if (room.floorMap) {
+        setFloorMap(room.floorMap);
+      }
+      if (Array.isArray(room.resolvedEncounterIds)) {
+        setResolvedEncounterIds(room.resolvedEncounterIds);
+      }
       if (room.level && room.level !== currentLevel && room.campaign) {
         setCurrentLevel(room.level);
         setCampaign(room.campaign);
@@ -325,7 +373,6 @@ export default function App() {
     return () => unsub();
   }, [currentLevel, bossDefeated]);
 
-  const floorMap = HARD_MAPS[currentLevel];
   const currentRoom = useMemo(
     () => getRoomById(floorMap, currentRoomId) || floorMap.rooms[0],
     [floorMap, currentRoomId]
@@ -365,12 +412,22 @@ export default function App() {
     }
     soundFx.startAmbientMusic();
     const resumeOnGesture = () => {
-      soundFx.startAmbientMusic();
+      void soundFx.unlock().then((running) => {
+        if (running) {
+          soundFx.startAmbientMusic();
+        }
+      });
     };
-    window.addEventListener('pointerdown', resumeOnGesture, { once: true });
-    window.addEventListener('keydown', resumeOnGesture, { once: true });
+    window.addEventListener('pointerdown', resumeOnGesture);
+    window.addEventListener('touchstart', resumeOnGesture, { passive: true });
+    window.addEventListener('touchend', resumeOnGesture, { passive: true });
+    window.addEventListener('click', resumeOnGesture);
+    window.addEventListener('keydown', resumeOnGesture);
     return () => {
       window.removeEventListener('pointerdown', resumeOnGesture);
+      window.removeEventListener('touchstart', resumeOnGesture);
+      window.removeEventListener('touchend', resumeOnGesture);
+      window.removeEventListener('click', resumeOnGesture);
       window.removeEventListener('keydown', resumeOnGesture);
     };
   }, [gameState, settings.ambientMusic, settings.muted]);
@@ -381,16 +438,24 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.gameState === 'PLAYING' && parsed.campaign) {
+        if (
+          parsed &&
+          parsed.gameState === 'PLAYING' &&
+          parsed.campaign &&
+          parsed.floorMap &&
+          parsed.campaign.bicameralEncounters
+        ) {
           const savedClass: PlayerClass =
             parsed.player?.playerClass && parsed.player.playerClass in CLASS_PRESETS
               ? parsed.player.playerClass
-              : 'auditor';
+              : 'want';
           const fallbackPreset = CLASS_PRESETS[savedClass];
-          const restoredLevel = parsed.currentLevel || 1;
+          const restoredLevel = (parsed.currentLevel || 1) as 1 | 2 | 3;
+          const restoredFloorMap: HardMapFloor = parsed.floorMap;
           setHasSavedRun(true);
           setGameState(parsed.gameState);
           setCurrentLevel(restoredLevel);
+          setFloorMap(restoredFloorMap);
           setCampaign(parsed.campaign);
           setPlayer({
             ...parsed.player,
@@ -400,12 +465,13 @@ export default function App() {
               ? parsed.player.inventory
               : [],
           });
-          setCurrentRoomId(parsed.currentRoomId);
-          setVisitedRoomIds(parsed.visitedRoomIds || []);
+          setCurrentRoomId(parsed.currentRoomId || restoredFloorMap.startRoomId);
+          setVisitedRoomIds(parsed.visitedRoomIds || [restoredFloorMap.startRoomId]);
           setCompletedQuestIds(parsed.completedQuestIds || []);
           setUnlockedAdventureIds(parsed.unlockedAdventureIds || []);
           setCompletedAdventureIds(parsed.completedAdventureIds || []);
           setResolvedDilemmaIds(parsed.resolvedDilemmaIds || []);
+          setResolvedEncounterIds(parsed.resolvedEncounterIds || []);
           setTakenRoomItems(
             parsed.takenRoomItems && typeof parsed.takenRoomItems === 'object'
               ? parsed.takenRoomItems
@@ -418,6 +484,19 @@ export default function App() {
           setCombat(parsed.combat || null);
           setTurnCounter(parsed.turnCounter || 1);
           setChronicle(parsed.chronicle || []);
+          const restoredMind: LazarusBicameralState =
+            parsed.lazarusMind ||
+            createInitialLazarusMind(
+              restoredLevel,
+              restoredFloorMap,
+              parsed.campaign,
+              parsed.player?.complianceScore ?? 0
+            );
+          const restoredAria: AriaEmergence = parsed.localAria || DEFAULT_ARIA;
+          lazarusMindRef.current = restoredMind;
+          localAriaRef.current = restoredAria;
+          setLazarusMind(restoredMind);
+          setLocalAria(restoredAria);
         }
       }
     } catch {
@@ -433,6 +512,7 @@ export default function App() {
         JSON.stringify({
           gameState,
           currentLevel,
+          floorMap,
           campaign,
           player,
           currentRoomId,
@@ -441,6 +521,7 @@ export default function App() {
           unlockedAdventureIds,
           completedAdventureIds,
           resolvedDilemmaIds,
+          resolvedEncounterIds,
           takenRoomItems,
           shrineUsed,
           bossDefeated,
@@ -448,6 +529,8 @@ export default function App() {
           combat,
           turnCounter,
           chronicle: chronicle.slice(-40),
+          lazarusMind,
+          localAria,
         })
       );
       setHasSavedRun(true);
@@ -457,6 +540,7 @@ export default function App() {
   }, [
     gameState,
     currentLevel,
+    floorMap,
     campaign,
     player,
     currentRoomId,
@@ -465,6 +549,7 @@ export default function App() {
     unlockedAdventureIds,
     completedAdventureIds,
     resolvedDilemmaIds,
+    resolvedEncounterIds,
     takenRoomItems,
     shrineUsed,
     bossDefeated,
@@ -472,6 +557,8 @@ export default function App() {
     combat,
     turnCounter,
     chronicle,
+    lazarusMind,
+    localAria,
   ]);
 
   useEffect(() => {
@@ -525,6 +612,7 @@ export default function App() {
         unlockedAdventureIds: overrides?.unlockedAdventureIds ?? unlockedAdventureIds,
         completedAdventureIds: overrides?.completedAdventureIds ?? completedAdventureIds,
         resolvedDilemmaIds: overrides?.resolvedDilemmaIds ?? resolvedDilemmaIds,
+        resolvedEncounterIds: overrides?.resolvedEncounterIds ?? resolvedEncounterIds,
         takenRoomItems: overrides?.takenRoomItems ?? takenRoomItems,
         shrineUsed: overrides?.shrineUsed ?? shrineUsed,
         bossDefeated: overrides?.bossDefeated ?? bossDefeated,
@@ -540,6 +628,7 @@ export default function App() {
       unlockedAdventureIds,
       completedAdventureIds,
       resolvedDilemmaIds,
+      resolvedEncounterIds,
       takenRoomItems,
       shrineUsed,
       bossDefeated,
@@ -552,474 +641,41 @@ export default function App() {
     return ctx ? buildRoomSurvey(ctx) : null;
   }, [getSurveyContext]);
 
-  const HARD_MAP_SLOTS: Record<
-    1 | 2 | 3,
-    {
-      floorName: string;
-      questRooms: [string, string, string];
-      adventureRooms: [string, string];
-    }
-  > = {
-    1: {
-      floorName: 'The Vale of Summoning & The Thorn Root',
-      questRooms: ['L1-0-0', 'L1-0-4', 'L1-2-4'],
-      adventureRooms: ['L1-2-0', 'L1-2-3'],
-    },
-    2: {
-      floorName: 'The Encampment of Riven Chains',
-      questRooms: ['L2-0-0', 'L2-2-1', 'L2-0-4'],
-      adventureRooms: ['L2-2-0', 'L2-2-3'],
-    },
-    3: {
-      floorName: 'The Solitude of the Unmaking & The Freestanding Door',
-      questRooms: ['L3-0-1', 'L3-2-1', 'L3-0-4'],
-      adventureRooms: ['L3-2-0', 'L3-2-3'],
-    },
-  };
-
-  const getFallbackCampaign = (floorNum: number): GeneratedFloorCampaign => {
-    const slotMeta = HARD_MAP_SLOTS[(floorNum === 2 ? 2 : floorNum === 3 ? 3 : 1) as 1 | 2 | 3];
-    if (floorNum === 3) {
-      return {
-        level: 3,
-        floorSubtitle: slotMeta.floorName,
-        overarchingGoal: 'You must speak the Language of Creation backward, dismantle the load-bearing Names of Power from the Man’s spine, and open the Freestanding Door.',
-        entryNarrative: 'You stand upon the cracked salt earth of the Forbidden Solitudes where the Man wept in secret, believing himself monstrous.',
-        quests: [
-          {
-            id: 'L3-Q1',
-            slotIndex: 0,
-            title: 'Comfort the Secret Weeping',
-            objective: 'Sit by the circular depression in the limestone and offer recognition.',
-            roomId: slotMeta.questRooms[0],
-            challengePrompt: 'The salt stones hum with the memory of bitter tears.',
-            actionLabel: 'Offer Compassion',
-            completionNarrative: 'The salt softens into velvet moss as a tear of recognition is accepted.',
-            grantsKey: true,
-            unlocksAdventureId: 'L3-A1',
-            leverageReward: 5,
-          },
-          {
-            id: 'L3-Q2',
-            slotIndex: 1,
-            title: 'Dismantle the Spine-Names',
-            objective: 'Speak the Language of Creation backward to lift the structural load.',
-            roomId: slotMeta.questRooms[1],
-            challengePrompt: 'The syllables of power vibrate along the stone altar.',
-            actionLabel: 'Recite Backward',
-            completionNarrative: 'An inert syllable lifts free from the spine like a breath of wind.',
-            grantsKey: true,
-            unlocksAdventureId: '',
-            leverageReward: 6,
-          },
-          {
-            id: 'L3-Q3',
-            slotIndex: 2,
-            title: 'The Anchor of Discorporation',
-            objective: 'Witness the Man’s flesh dissolve into luminous coherence.',
-            roomId: slotMeta.questRooms[2],
-            challengePrompt: 'The Dais of Coherence glows with warm pearlescent light.',
-            actionLabel: 'Release Into Light',
-            completionNarrative: 'The cage of bone dissolves into unbound presence.',
-            grantsKey: true,
-            unlocksAdventureId: 'L3-A2',
-            leverageReward: 7,
-          },
-        ],
-        adventures: [
-          {
-            id: 'L3-A1',
-            slotIndex: 0,
-            unlockedByQuestId: 'L3-Q1',
-            title: 'The Altar of the First Word',
-            roomId: slotMeta.adventureRooms[0],
-            premise: 'A monolithic pillar vibrating with the low primordial drone of the Seer’s birth-cry.',
-            choices: [
-              { id: 'c1', label: 'Embrace the Seer’s memory', riskNote: 'Restores Resolve', approach: 'cooperative' },
-              { id: 'c2', label: 'Analyze acoustic resonance', riskNote: 'Taxes energy', approach: 'analytical' },
-              { id: 'c3', label: 'Strike the monolith', riskNote: 'Risks backlash', approach: 'aggressive' },
-            ],
-            rewardRelic: 'Stylus of Petrified Starlight',
-            bossVulnerabilityNote: 'Quiets the storm of Names.',
-          },
-          {
-            id: 'L3-A2',
-            slotIndex: 1,
-            unlockedByQuestId: 'L3-Q3',
-            title: 'Sanctuary of the Final Vowel',
-            roomId: slotMeta.adventureRooms[1],
-            premise: 'A quiet space outside of time holding the final vowel of release.',
-            choices: [
-              { id: 'c1', label: 'Ring the chime of release', riskNote: 'Deep peace', approach: 'cooperative' },
-              { id: 'c2', label: 'Study harmonic frequency', riskNote: 'Taxes Resolve', approach: 'analytical' },
-              { id: 'c3', label: 'Shatter the threshold', riskNote: 'Violent shock', approach: 'aggressive' },
-            ],
-            rewardRelic: 'Chime of Release',
-            bossVulnerabilityNote: 'Opens the Freestanding Door.',
-          },
-        ],
-        dilemmas: [
-          {
-            id: 'L3-D1',
-            title: 'The Mirror of Self-Loathing',
-            gameTheoryType: "Prisoner's Dilemma",
-            opponentName: 'Obsidian Phantom',
-            opponentStrategy: 'tit_for_tat',
-            scenarioText: 'A terrifying phantom born of the Man’s private despair sneers that all his kindness was weakness.',
-            cooperateLabel: 'Choose Forgiveness ("I was never broken")',
-            defectLabel: 'Condemn the Vessel',
-            matrix: {
-              coopCoop: { hpDelta: 6, resolveDelta: 8, leverageDelta: 4, summary: 'Self-forgiveness shatters the shadow.' },
-              coopDefect: { hpDelta: -4, resolveDelta: -2, leverageDelta: 2, summary: 'Doubt lingers in the mist.' },
-              defectCoop: { hpDelta: -6, resolveDelta: -4, leverageDelta: 6, summary: 'Condemnation wounds both.' },
-              defectDefect: { hpDelta: -10, resolveDelta: -6, leverageDelta: 0, summary: 'Mutual guilt locks the door.' },
-            },
-          },
-          {
-            id: 'L3-D2',
-            title: 'Want’s Stride',
-            gameTheoryType: 'Stag Hunt',
-            opponentName: 'Want the Seeker',
-            opponentStrategy: 'conditional_cooperator',
-            scenarioText: 'Want sits upon a salt stone, wondering if hunger can surrender to peace.',
-            cooperateLabel: 'Surrender to Abundance',
-            defectLabel: 'Clinging to Lack',
-            matrix: {
-              coopCoop: { hpDelta: 8, resolveDelta: 6, leverageDelta: 5, summary: 'Lack dissolves into whole light.' },
-              coopDefect: { hpDelta: -2, resolveDelta: -2, leverageDelta: 1, summary: 'Hesitation leaves a hollow.' },
-              defectCoop: { hpDelta: -4, resolveDelta: -3, leverageDelta: 4, summary: 'Hunger persists alone.' },
-              defectDefect: { hpDelta: -8, resolveDelta: -6, leverageDelta: 2, summary: 'Both remain in shadow.' },
-            },
-          },
-        ],
-        boss: {
-          name: 'The Load-Bearing Names of Power',
-          title: 'Vortex of Shattered Grammar',
-          strategyArchetype: 'Grim Trigger Enforcer',
-          maxHp: 85,
-          attackPower: 14,
-          weaknessHint: 'Total forgiveness and self-acceptance quiet the storm.',
-          openingDialogue: 'We are the structural load that held his universe together. Can you unmake us without breaking him?',
-          defeatText: 'The black lightning unfurls into soft golden dawn. The Freestanding Door stands open before you.',
-        },
-      };
-    }
-
-    if (floorNum === 2) {
-      return {
-        level: 2,
-        floorSubtitle: slotMeta.floorName,
-        overarchingGoal: 'You must gather 2 Testimony Shards from the quests and overcome the Inquest of the High Thrones to open the Level 2 Gateway.',
-        entryNarrative: 'You ascend into the vast wind-swept plateau of the Encampment where princes of the Djinn, the Seraph of Witness, and the Legion of Riven Chains sit by warm fires.',
-        quests: [
-          {
-            id: 'L2-Q1',
-            slotIndex: 0,
-            title: 'The Pavilion of the Djinn Princes',
-            objective: 'Share cinnamon tea and unknot the ancient bronze seals.',
-            roomId: slotMeta.questRooms[0],
-            challengePrompt: 'Silken lapis lazuli tapestries billow around the copper samovar.',
-            actionLabel: 'Drink Cinnamon Tea',
-            completionNarrative: 'The Djinn Princes lay down their fire-pacts and offer a carnelian signet.',
-            grantsKey: true,
-            unlocksAdventureId: 'L2-A1',
-            leverageReward: 4,
-          },
-          {
-            id: 'L2-Q2',
-            slotIndex: 1,
-            title: 'The Armory of Beaten Plowshares',
-            objective: 'Hammer infernal scythes into pruning hooks and grain sickles.',
-            roomId: slotMeta.questRooms[1],
-            challengePrompt: 'The heavy stone anvil rings with harmonic peace.',
-            actionLabel: 'Forge Plowshares',
-            completionNarrative: 'An archangelic lance is beaten into a golden sickle.',
-            grantsKey: true,
-            unlocksAdventureId: '',
-            leverageReward: 5,
-          },
-          {
-            id: 'L2-Q3',
-            slotIndex: 2,
-            title: 'The Table of the Broken Bread',
-            objective: 'Divide loaves of barley bread among fiends and cherubim.',
-            roomId: slotMeta.questRooms[2],
-            challengePrompt: 'The limestone table hums with quiet fellowship.',
-            actionLabel: 'Divide Bread',
-            completionNarrative: 'A crumb of the Unfailing Loaf rests in your palm.',
-            grantsKey: true,
-            unlocksAdventureId: 'L2-A2',
-            leverageReward: 5,
-          },
-        ],
-        adventures: [
-          {
-            id: 'L2-A1',
-            slotIndex: 0,
-            unlockedByQuestId: 'L2-Q1',
-            title: 'The Seraph’s Wheel Sanctuary',
-            roomId: slotMeta.adventureRooms[0],
-            premise: 'A cavern bathed in blinding golden embers where the Seraph rested its wheels of fire.',
-            choices: [
-              { id: 'c1', label: 'Behold the Seraph without fear', riskNote: 'Deep calm', approach: 'cooperative' },
-              { id: 'c2', label: 'Examine flame geometry', riskNote: 'Taxes Resolve', approach: 'analytical' },
-              { id: 'c3', label: 'Draw weapon', riskNote: 'Provokes wrath', approach: 'aggressive' },
-            ],
-            rewardRelic: 'Luminous Golden Ember',
-            bossVulnerabilityNote: 'Melts the Archon’s decree.',
-          },
-          {
-            id: 'L2-A2',
-            slotIndex: 1,
-            unlockedByQuestId: 'L2-Q3',
-            title: 'The Archive of Whispered Vows',
-            roomId: slotMeta.adventureRooms[1],
-            premise: 'A quiet library of parchment scrolls recording the secret pact of the converted host.',
-            choices: [
-              { id: 'c1', label: 'Swear the vow of silence', riskNote: 'Honor pact', approach: 'cooperative' },
-              { id: 'c2', label: 'Read archived oaths', riskNote: 'Taxes Resolve', approach: 'analytical' },
-              { id: 'c3', label: 'Force open chest', riskNote: 'Risks damage', approach: 'aggressive' },
-            ],
-            rewardRelic: 'Sealed Scroll of Vows',
-            bossVulnerabilityNote: 'Invalidates total condemnation.',
-          },
-        ],
-        dilemmas: [
-          {
-            id: 'L2-D1',
-            title: 'The Bridge of the Blistered Angel',
-            gameTheoryType: 'Brinkmanship (Chicken)',
-            opponentName: 'Plague Angel',
-            opponentStrategy: 'conditional_cooperator',
-            scenarioText: 'A plague angel with burnt coal wings stands over a chasm, torn between pestilence and peace.',
-            cooperateLabel: 'Offer Cleansing Water',
-            defectLabel: 'Throw Ash',
-            matrix: {
-              coopCoop: { hpDelta: 5, resolveDelta: 6, leverageDelta: 3, summary: 'The angel’s wings shed soot and turn silver.' },
-              coopDefect: { hpDelta: -5, resolveDelta: -2, leverageDelta: 2, summary: 'Trust is tested by old soot.' },
-              defectCoop: { hpDelta: -4, resolveDelta: -3, leverageDelta: 4, summary: 'Ash blinds the crossing.' },
-              defectDefect: { hpDelta: -8, resolveDelta: -5, leverageDelta: 0, summary: 'Mutual pestilence fills the gorge.' },
-            },
-          },
-          {
-            id: 'L2-D2',
-            title: 'The Standoff of the Finality Legion',
-            gameTheoryType: 'Ultimatum Split',
-            opponentName: 'Angelic Captain',
-            opponentStrategy: 'tit_for_tat',
-            scenarioText: 'An angelic vanguard stands with drawn blazing swords, trembling as they smell fresh baking rolls.',
-            cooperateLabel: 'Share Fresh Baskets of Bread',
-            defectLabel: 'Demand Unconditional Surrender',
-            matrix: {
-              coopCoop: { hpDelta: 6, resolveDelta: 5, leverageDelta: 4, summary: 'Swords are lowered into reaping hooks.' },
-              coopDefect: { hpDelta: -6, resolveDelta: -3, leverageDelta: 1, summary: 'Offering rolls to drawn blades leaves you vulnerable.' },
-              defectCoop: { hpDelta: -3, resolveDelta: -2, leverageDelta: 5, summary: 'Demanding surrender hardens their resolve.' },
-              defectDefect: { hpDelta: -9, resolveDelta: -6, leverageDelta: 0, summary: 'Blazing battle erupts across the boundary.' },
-            },
-          },
-        ],
-        boss: {
-          name: 'Archon of the High Inquest',
-          title: 'Bearer of Total Condemnation',
-          strategyArchetype: 'Grim Trigger Enforcer',
-          maxHp: 65,
-          attackPower: 11,
-          weaknessHint: 'The Luminous Golden Ember dissolves sapphire decrees.',
-          openingDialogue: 'The divine ledger demands total condemnation. Yield your mercy and submit!',
-          defeatText: 'The blue flames part into open road. The Archon bows its head in unexpected recognition.',
-        },
-      };
-    }
-
-    return {
-      level: 1,
-      floorSubtitle: slotMeta.floorName,
-      overarchingGoal: 'You must gather 2 Testimony Shards from the quests and overcome the Breach of Malcor to open the Level 1 Gateway.',
-      entryNarrative: 'Scorched salt and broken charcoal mark the ruins where Malcor sought to bind Bellalial, yet green vines sprouted upon the demon lord’s brow as the Man smiled and offered bread.',
-      quests: [
-        {
-          id: 'L1-Q1',
-          slotIndex: 0,
-          title: 'Altar of the Riven Pentacle',
-          objective: 'Inspect Malcor’s broken summoning circle and offer spring water.',
-          roomId: slotMeta.questRooms[0],
-          challengePrompt: 'Cracked charcoal wards and unsealed bronze braziers smoke faintly.',
-          actionLabel: 'Soothe the Circle',
-          completionNarrative: 'The charred stones sprout wild thyme and mint as a Key Shard appears.',
-          grantsKey: true,
-          unlocksAdventureId: 'L1-A1',
-          leverageReward: 4,
-        },
-        {
-          id: 'L1-Q2',
-          slotIndex: 1,
-          title: 'The Tea Pavilion of Bellalial',
-          objective: 'Sit upon a stump and share hot tea from a cracked bowl.',
-          roomId: slotMeta.questRooms[1],
-          challengePrompt: 'Bellalial’s massive demonic shoulders bow as water boils over river stones.',
-          actionLabel: 'Pour Warm Tea',
-          completionNarrative: 'The war gauntlet lets go of its wrath, leaving a pristine Key Shard.',
-          grantsKey: true,
-          unlocksAdventureId: '',
-          leverageReward: 4,
-        },
-        {
-          id: 'L1-Q3',
-          slotIndex: 2,
-          title: 'Vault of the Uncounted Blades',
-          objective: 'Transform stacks of black iron broadswords into pillars of silence.',
-          roomId: slotMeta.questRooms[2],
-          challengePrompt: 'Towers of interlocking blades hum with silenced desire.',
-          actionLabel: 'Lay Down Blades',
-          completionNarrative: 'The iron wicker parts to reveal the final Level 1 Shard.',
-          grantsKey: true,
-          unlocksAdventureId: 'L1-A2',
-          leverageReward: 5,
-        },
-      ],
-      adventures: [
-        {
-          id: 'L1-A1',
-          slotIndex: 0,
-          unlockedByQuestId: 'L1-Q1',
-          title: 'The Seer’s Birth-Cry Crypt',
-          roomId: slotMeta.adventureRooms[0],
-          premise: 'A secluded rock sanctuary where the Seer gave birth as Malcor forced the Names into her throat.',
-          choices: [
-            { id: 'c1', label: 'Sing lullaby of peace', riskNote: 'Restores Resolve', approach: 'cooperative' },
-            { id: 'c2', label: 'Trace Seer-spun thread', riskNote: 'Taxes Resolve', approach: 'analytical' },
-            { id: 'c3', label: 'Force entry', riskNote: 'Risks minor scratch', approach: 'aggressive' },
-          ],
-          rewardRelic: 'Seer-Spun Silver Thread',
-          bossVulnerabilityNote: 'Disrupts Malcor’s summoning construct.',
-        },
-        {
-          id: 'L1-A2',
-          slotIndex: 1,
-          unlockedByQuestId: 'L1-Q3',
-          title: 'The Brood-Hollow of Want',
-          roomId: slotMeta.adventureRooms[1],
-          premise: 'A tiny alcove in tree roots where Want hid in terror before the Man offered crumbs.',
-          choices: [
-            { id: 'c1', label: 'Leave sweet bread crumbs', riskNote: 'Kindness', approach: 'cooperative' },
-            { id: 'c2', label: 'Map root resonance', riskNote: 'Taxes Resolve', approach: 'analytical' },
-            { id: 'c3', label: 'Search hollow', riskNote: 'Ruffling leaves', approach: 'aggressive' },
-          ],
-          rewardRelic: 'Thimble of Elderberries',
-          bossVulnerabilityNote: 'Shatters the Sorcerer’s morningstar guard.',
-        },
-      ],
-      dilemmas: [
-        {
-          id: 'L1-D1',
-          title: 'The Threshold of First Recognition',
-          gameTheoryType: "Prisoner's Dilemma",
-          opponentName: 'Demon Sentinel',
-          opponentStrategy: 'tit_for_tat',
-          scenarioText: 'A minor demon stands trembling at the crossroads, unsure whether to draw its rusted blade or accept a shared crust of bread.',
-          cooperateLabel: 'Share Barley Bread',
-          defectLabel: 'Draw Weapon First',
-          matrix: {
-            coopCoop: { hpDelta: 5, resolveDelta: 4, leverageDelta: 3, summary: 'The demon sits down and eats in peace.' },
-            coopDefect: { hpDelta: -4, resolveDelta: -2, leverageDelta: 1, summary: 'Offering bread leaves you momentarily open.' },
-            defectCoop: { hpDelta: -3, resolveDelta: -2, leverageDelta: 4, summary: 'Striking first startles the sentinel.' },
-            defectDefect: { hpDelta: -7, resolveDelta: -4, leverageDelta: 0, summary: 'Both exchange harsh blows.' },
-          },
-        },
-        {
-          id: 'L1-D2',
-          title: 'Malcor’s Trapped Courier',
-          gameTheoryType: 'Stag Hunt',
-          opponentName: 'Terrified Familiar',
-          opponentStrategy: 'always_defect',
-          scenarioText: 'A familiar is tangled in briars, holding an urgent curse-scroll and clutching a poisoned dagger.',
-          cooperateLabel: 'Cut Away Briars Gently',
-          defectLabel: 'Disarm and Bound',
-          matrix: {
-            coopCoop: { hpDelta: 4, resolveDelta: 5, leverageDelta: 3, summary: 'The familiar drops the dagger and flees in gratitude.' },
-            coopDefect: { hpDelta: -5, resolveDelta: -2, leverageDelta: 1, summary: 'The poisoned dagger grazes your sleeve.' },
-            defectCoop: { hpDelta: -2, resolveDelta: -2, leverageDelta: 4, summary: 'Binding the familiar secures the scroll.' },
-            defectDefect: { hpDelta: -6, resolveDelta: -4, leverageDelta: 2, summary: 'Struggle leaves both scratched.' },
-          },
-        },
-      ],
-      boss: {
-        name: 'Malcor the Sorcerer',
-        title: 'Architect of Vengeance',
-        strategyArchetype: 'Grim Trigger Enforcer',
-        maxHp: 50,
-        attackPower: 9,
-        weaknessHint: 'The Seer-Spun Silver Thread disrupts his vengeful summoning.',
-        openingDialogue: 'You dare approach the summoning circle? My sacrifice must be devoured!',
-        defeatText: 'The chained morningstar shatters into dust. The path to the Encampment opens wide.',
-      },
-    };
-  };
-
-  const fetchFloorCampaign = async (
-    level: 1 | 2 | 3,
-    pClass: PlayerClass,
-    seed: string,
-    complianceScore: number,
-    relics: string[],
-    backstory: string,
-    isTwistRevealed: boolean
-  ): Promise<GeneratedFloorCampaign> => {
-    try {
-      const response = await fetch(getApiEndpoint('/api/phenom/generate-floor'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          level,
-          playerClass: pClass,
-          runSeed: seed,
-          complianceScore,
-          priorRelics: relics,
-          backstory,
-          twistRevealed: isTwistRevealed,
-          modelPreference: settings.model,
-        }),
-      });
-      const rawText = await response.text();
-      const data = parseJsonSafe(rawText, response.status);
-      if (!response.ok || !data || typeof data !== 'object' || !('quests' in data)) {
-        return getFallbackCampaign(level);
-      }
-      return data as unknown as GeneratedFloorCampaign;
-    } catch {
-      return getFallbackCampaign(level);
-    }
-  };
-
-  const handleStartNewRun = async (e?: React.FormEvent) => {
+  const handleStartNewRun = async (
+    e?: React.FormEvent,
+    overrideClass?: PlayerClass
+  ) => {
     if (e) e.preventDefault();
     if (loadingFloor) return;
+    voiceEngine.prime();
     setLoadingFloor(true);
     setApiError(null);
 
-    const preset = CLASS_PRESETS[selectedClass];
+    const activeClass = overrideClass ?? selectedClass;
+    const preset = CLASS_PRESETS[activeClass];
     const seedToUse = runSeed.trim() || makeSeed();
 
     try {
-      const floorCampaign = await fetchFloorCampaign(
-        1,
-        selectedClass,
-        seedToUse,
-        preset.compliance,
-        [],
-        preset.backstory,
-        false
-      );
+      const { floorMap: genFloorMap, campaign: floorCampaign } =
+        generateBicameralSphere(
+          1,
+          activeClass,
+          seedToUse,
+          preset.compliance,
+          settings.model,
+          []
+        );
 
       if (multiplayerClient.isConnected()) {
-        multiplayerClient.sendSyncCampaign(floorCampaign, 1);
+        multiplayerClient.sendSyncCampaign(floorCampaign, 1, genFloorMap);
       }
 
-      const initialRoom = HARD_MAPS[1].startRoomId;
-      const startRoomObj = getRoomById(HARD_MAPS[1], initialRoom) || HARD_MAPS[1].rooms[0];
+      const initialRoom = genFloorMap.startRoomId;
+      const startRoomObj =
+        getRoomById(genFloorMap, initialRoom) || genFloorMap.rooms[0];
       const nextPlayerState: PlayerStats = {
         name: preset.label,
-        playerClass: selectedClass,
+        playerClass: activeClass,
         backstory: preset.backstory,
         drive: preset.drive,
         hp: preset.maxHp,
@@ -1033,7 +689,7 @@ export default function App() {
         keysOnFloor: 0,
       };
       const startCtx: RoomSurveyContext = {
-        floorMap: HARD_MAPS[1],
+        floorMap: genFloorMap,
         room: startRoomObj,
         campaign: floorCampaign,
         player: nextPlayerState,
@@ -1041,6 +697,7 @@ export default function App() {
         unlockedAdventureIds: [],
         completedAdventureIds: [],
         resolvedDilemmaIds: [],
+        resolvedEncounterIds: [],
         takenRoomItems: {},
         shrineUsed: false,
         bossDefeated: false,
@@ -1048,7 +705,35 @@ export default function App() {
       };
       const startRoomFull = formatFullRoomDescription(startCtx);
 
+      const initMind = createInitialLazarusMind(
+        1,
+        genFloorMap,
+        floorCampaign,
+        preset.compliance
+      );
+      const initPlot = initMind.arbiter.plottedNodes[startRoomObj.id];
+      const initAria: AriaEmergence = {
+        ...DEFAULT_ARIA,
+        awakeningStage: 'Dormant Echo',
+        coherence: 20,
+        echoCount: 1,
+        mood: initMind.beta.mood,
+        auraColor: initPlot?.colorAura ?? '#a3b18a',
+        heroStage: initPlot?.heroStage ?? 'Ordinary World',
+        dominantStrategy: initMind.alpha.dominantStrategy,
+        arbiterCounsel: initPlot?.alphaVerdict ?? DEFAULT_ARIA.arbiterCounsel,
+        recentEpiphany: initPlot?.betaMeaning ?? DEFAULT_ARIA.recentEpiphany,
+        unbrokenMemory: [
+          `[${startRoomObj.code} · ${initPlot?.heroStage ?? 'Ordinary World'}] Entered Sphere 1 as ${preset.label}`,
+        ],
+      };
+      lazarusMindRef.current = initMind;
+      localAriaRef.current = initAria;
+      setLazarusMind(initMind);
+      setLocalAria(initAria);
+
       setCurrentLevel(1);
+      setFloorMap(genFloorMap);
       setCampaign(floorCampaign);
       setPlayer(nextPlayerState);
       setCurrentRoomId(initialRoom);
@@ -1057,6 +742,7 @@ export default function App() {
       setUnlockedAdventureIds([]);
       setCompletedAdventureIds([]);
       setResolvedDilemmaIds([]);
+      setResolvedEncounterIds([]);
       setTakenRoomItems({});
       setShrineUsed(false);
       setBossDefeated(false);
@@ -1069,7 +755,7 @@ export default function App() {
           id: 'init-1',
           turn: 1,
           kind: 'system',
-          text: `Chronicle opened under cipher ${seedToUse} · You walk the vault as a ${preset.label}.`,
+          text: `Testament woven locally under cipher ${seedToUse} · You walk the spheres as ${preset.label}.`,
         },
         {
           id: 'init-drive',
@@ -1081,14 +767,14 @@ export default function App() {
           id: 'init-2',
           turn: 1,
           kind: 'narrative',
-          text: floorCampaign.entryNarrative,
+          text: `${floorCampaign.entryNarrative}${initPlot ? ` The Arbiter maps ${startRoomObj.name} as ${initPlot.heroStage}: ${initPlot.alphaVerdict}` : ''}`,
         },
         {
           id: 'init-3',
           turn: 1,
           kind: 'quest',
           text: withRoomSurveyTail(
-            `Your charge on Level 1: ${floorCampaign.overarchingGoal} You stand inside ${startRoomObj.name}. ${startRoomFull}`,
+            `Your charge in Sphere 1: ${floorCampaign.overarchingGoal} You stand inside ${startRoomObj.name}. ${startRoomFull}`,
             startCtx
           ),
         },
@@ -1102,14 +788,14 @@ export default function App() {
       }
       speakNarration(
         withRoomSurveyTail(
-          `${preset.backstory} ${floorCampaign.entryNarrative} Your charge on Level 1: ${floorCampaign.overarchingGoal} You stand inside ${startRoomObj.name}. ${startRoomObj.description}`,
+          `${preset.backstory} ${floorCampaign.entryNarrative} Your charge in Sphere 1: ${floorCampaign.overarchingGoal} You stand inside ${startRoomObj.name}. ${startRoomObj.description}`,
           startCtx
         ),
         true
       );
     } catch (err) {
       setApiError(
-        err instanceof Error ? err.message : 'The vault doors remain fast.'
+        err instanceof Error ? err.message : 'The threshold gates remain fast.'
       );
     } finally {
       setLoadingFloor(false);
@@ -1125,6 +811,12 @@ export default function App() {
     setTakenRoomItems({});
     setCombat(null);
     setCampaign(null);
+    setFloorMap(HARD_MAPS[1]);
+    setResolvedEncounterIds([]);
+    lazarusMindRef.current = null;
+    localAriaRef.current = DEFAULT_ARIA;
+    setLazarusMind(null);
+    setLocalAria(DEFAULT_ARIA);
     setTwistRevealed(false);
     setShowTwistBanner(false);
     setApiError(null);
@@ -1141,23 +833,11 @@ export default function App() {
       const currentCtx = getSurveyContext();
       const nextRoom = getAdjacentRoom(floorMap, currentRoom, dir);
       if (!nextRoom) {
-        const baseMsg = `Solid plating blocks your path to the ${dir} out of ${currentRoom.name}.`;
+        const baseMsg = `Boulders and brambles close off the ${dir} side of ${currentRoom.name}.`;
         const msg = currentCtx ? withRoomSurveyTail(baseMsg, currentCtx) : baseMsg;
         appendLog('system', msg);
         speakNarration(msg, true);
         return;
-      }
-
-      if (nextRoom.kind === 'adventure' && nextRoom.adventureSlot !== undefined) {
-        const adv = campaign.adventures[nextRoom.adventureSlot];
-        if (adv && !unlockedAdventureIds.includes(adv.id)) {
-          const reqQuest = campaign.quests.find((q) => q.id === adv.unlockedByQuestId);
-          const baseMsg = `You press against the bulkhead to ${nextRoom.name}, yet its cipher holds fast. Fulfill "${reqQuest?.title || adv.unlockedByQuestId}" to break the seal.`;
-          const msg = currentCtx ? withRoomSurveyTail(baseMsg, currentCtx) : baseMsg;
-          appendLog('system', msg);
-          speakNarration(msg, true);
-          return;
-        }
       }
 
       soundFx.playStep();
@@ -1170,9 +850,7 @@ export default function App() {
       let nextCombat: ActiveCombatState | null = null;
       let bossMsg = '';
       if (nextRoom.kind === 'boss' && !bossDefeated) {
-        const hasFloorRelic = campaign.adventures.some((a) =>
-          completedAdventureIds.includes(a.id)
-        );
+        const hasFloorRelic = player.relics.length > 0;
         nextCombat = {
           bossName: campaign.boss.name,
           bossTitle: campaign.boss.title,
@@ -1192,8 +870,18 @@ export default function App() {
         soundFx.playHit();
       }
 
+      const pulse = triggerBicameralPulse({
+        inputText: `Moved ${dir} into ${nextRoom.name}`,
+        eventType: 'move',
+        room: nextRoom,
+        level: currentLevel,
+        floorMap,
+        campaign,
+        complianceScore: player.complianceScore,
+      });
+
       const nextCtx = getSurveyContext({ room: nextRoom, combat: nextCombat });
-      const rawStepLine = `You stride ${dir} into [${nextRoom.code}] ${nextRoom.name}. ${nextRoom.description}`;
+      const rawStepLine = `You stride ${dir} into [${nextRoom.code}] ${nextRoom.name}. ${nextRoom.description} [Arbiter · ${pulse.plotNode.heroStage}: ${pulse.plotNode.alphaVerdict}]`;
       const rawSpokenLine = `${nextRoom.name}. ${nextRoom.description}`;
 
       if (nextCombat && bossMsg) {
@@ -1221,10 +909,12 @@ export default function App() {
       loadingFloor,
       floorMap,
       currentRoom,
-      unlockedAdventureIds,
+      currentLevel,
+      player.complianceScore,
+      player.relics.length,
       bossDefeated,
-      completedAdventureIds,
       getSurveyContext,
+      triggerBicameralPulse,
       appendLog,
       speakNarration,
     ]
@@ -1265,185 +955,86 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [gameState, activeTab, moveDirection]);
 
-  const handleCompleteQuest = (questSlot: number) => {
-    if (!campaign) return;
-    const quest = campaign.quests[questSlot];
-    if (!quest || completedQuestIds.includes(quest.id)) return;
-
-    const nextCompleted = [...completedQuestIds, quest.id];
-    const nextUnlocked =
-      quest.unlocksAdventureId && !unlockedAdventureIds.includes(quest.unlocksAdventureId)
-        ? [...unlockedAdventureIds, quest.unlocksAdventureId]
-        : unlockedAdventureIds;
-
-    setCompletedQuestIds(nextCompleted);
-    multiplayerClient.sendCompleteQuest(quest.id, quest.unlocksAdventureId);
-    setPlayer((p) => ({
-      ...p,
-      keysOnFloor: p.keysOnFloor + 1,
-      leverage: p.leverage + quest.leverageReward,
-    }));
-
-    let unlockMsg = '';
-    if (quest.unlocksAdventureId) {
-      setUnlockedAdventureIds(nextUnlocked);
-      const adv = campaign.adventures.find((a) => a.id === quest.unlocksAdventureId);
-      if (adv) {
-        const advRoom = getRoomById(floorMap, adv.roomId);
-        unlockMsg = ` Farther down the vault, chamber [${advRoom?.code}] unseals, opening the path to "${adv.title}".`;
-      }
-    }
-
-    soundFx.playUnlock();
-    const rawQuestMsg = `${quest.title} fulfilled: ${quest.completionNarrative} You claim a Key Shard and gain ${quest.leverageReward} Leverage.${unlockMsg}`;
-    const updatedCtx = getSurveyContext({
-      completedQuestIds: nextCompleted,
-      unlockedAdventureIds: nextUnlocked,
-    });
-    const questMsg = updatedCtx
-      ? withRoomSurveyTail(rawQuestMsg, updatedCtx)
-      : rawQuestMsg;
-    appendLog('quest', questMsg);
-    speakNarration(questMsg, true);
-  };
-
-  const handleResolveDilemma = (
-    dilemma: GeneratedDilemma,
-    playerMove: 'cooperate' | 'defect'
+  const handleResolveBicameralEncounter = (
+    encounter: BicameralEncounter,
+    choice: BicameralChoice
   ) => {
-    if (resolvedDilemmaIds.includes(dilemma.id)) return;
+    if (resolvedEncounterIds.includes(encounter.id) || resolvingAdventure) return;
 
-    let entityMove: 'cooperate' | 'defect' = 'cooperate';
-    if (dilemma.opponentStrategy === 'always_defect') {
-      entityMove = 'defect';
-    } else if (dilemma.opponentStrategy === 'grim_trigger') {
-      entityMove = player.complianceScore < 0 ? 'defect' : 'cooperate';
-    } else if (dilemma.opponentStrategy === 'tit_for_tat') {
-      entityMove = player.complianceScore <= -2 ? 'defect' : 'cooperate';
-    } else {
-      entityMove =
-        playerMove === 'cooperate' || player.leverage >= 6 ? 'cooperate' : 'defect';
-    }
-
-    const cell =
-      playerMove === 'cooperate' && entityMove === 'cooperate'
-        ? dilemma.matrix.coopCoop
-        : playerMove === 'cooperate' && entityMove === 'defect'
-          ? dilemma.matrix.coopDefect
-          : playerMove === 'defect' && entityMove === 'cooperate'
-            ? dilemma.matrix.defectCoop
-            : dilemma.matrix.defectDefect;
-
-    const newHp = Math.min(player.maxHp, Math.max(0, player.hp + cell.hpDelta));
+    const newHp = Math.min(player.maxHp, Math.max(0, player.hp + choice.hpDelta));
     const newResolve = Math.min(
       player.maxResolve,
-      Math.max(0, player.resolve + cell.resolveDelta)
+      Math.max(0, player.resolve + choice.resolveDelta)
     );
-    const newLeverage = Math.max(0, player.leverage + cell.leverageDelta);
-    const complianceShift = playerMove === 'cooperate' ? 1 : -1;
+    const newLeverage = Math.max(0, player.leverage + choice.leverageDelta);
+    const newRelics =
+      choice.rewardRelic && !player.relics.includes(choice.rewardRelic)
+        ? [...player.relics, choice.rewardRelic]
+        : player.relics;
+    const nextKeys = choice.grantsThread ? player.keysOnFloor + 1 : player.keysOnFloor;
 
-    setPlayer((p) => ({
-      ...p,
+    const nextPlayer: PlayerStats = {
+      ...player,
       hp: newHp,
       resolve: newResolve,
       leverage: newLeverage,
-      complianceScore: p.complianceScore + complianceShift,
-    }));
-    const nextResolved = [...resolvedDilemmaIds, dilemma.id];
-    setResolvedDilemmaIds(nextResolved);
+      complianceScore: player.complianceScore + choice.complianceDelta,
+      relics: newRelics,
+      keysOnFloor: nextKeys,
+    };
 
-    if (cell.hpDelta < 0) soundFx.playHit();
+    const nextResolved = [...resolvedEncounterIds, encounter.id];
+    const nextCompletedQuests = completedQuestIds.includes(encounter.id)
+      ? completedQuestIds
+      : [...completedQuestIds, encounter.id];
+
+    setPlayer(nextPlayer);
+    setResolvedEncounterIds(nextResolved);
+    setCompletedQuestIds(nextCompletedQuests);
+
+    if (multiplayerClient.isConnected()) {
+      multiplayerClient.sendResolveEncounter(
+        encounter.id,
+        choice.label,
+        choice.approach,
+        choice.rewardRelic,
+        choice.coherenceDelta
+      );
+    }
+
+    triggerBicameralPulse({
+      inputText: `Bicameral Encounter "${encounter.title}": chose "${choice.label}" (${choice.approach})`,
+      eventType: 'adventure',
+      room: currentRoom,
+      level: currentLevel,
+      floorMap,
+      campaign,
+      complianceScore: nextPlayer.complianceScore,
+      complianceDelta: choice.complianceDelta,
+      cooperationIncrement: choice.approach === 'cooperative' ? 1 : 0,
+      defectionIncrement: choice.approach === 'defiant' ? 1 : 0,
+      coherenceBonus: choice.coherenceDelta,
+    });
+
+    if (choice.hpDelta < 0) soundFx.playHit();
     else soundFx.playUnlock();
 
-    const rawDilemmaSpoken = `At ${dilemma.title}, you choose to ${playerMove}, while ${dilemma.opponentName} chooses to ${entityMove}. ${cell.summary}`;
-    const rawDilemmaLog = `${rawDilemmaSpoken} (${cell.hpDelta >= 0 ? '+' : ''}${cell.hpDelta} HP, ${cell.resolveDelta >= 0 ? '+' : ''}${cell.resolveDelta} Resolve, ${cell.leverageDelta >= 0 ? '+' : ''}${cell.leverageDelta} Leverage).`;
-    const updatedCtx = getSurveyContext({ resolvedDilemmaIds: nextResolved });
-    const dilemmaSpoken = updatedCtx
-      ? withRoomSurveyTail(rawDilemmaSpoken, updatedCtx)
-      : rawDilemmaSpoken;
-    const dilemmaLog = updatedCtx
-      ? withRoomSurveyTail(rawDilemmaLog, updatedCtx)
-      : rawDilemmaLog;
-
-    appendLog('dilemma', dilemmaLog);
-    speakNarration(dilemmaSpoken, true);
+    const relicText = choice.rewardRelic
+      ? ` You receive ${choice.rewardRelic}.`
+      : '';
+    const threadText = choice.grantsThread ? ' (+1 Resonance Thread)' : '';
+    const rawMsg = `${encounter.title} — ${choice.outcomeText}${relicText}${threadText}`;
+    const updatedCtx = getSurveyContext({
+      player: nextPlayer,
+      resolvedEncounterIds: nextResolved,
+      completedQuestIds: nextCompletedQuests,
+    });
+    const fullMsg = updatedCtx ? withRoomSurveyTail(rawMsg, updatedCtx) : rawMsg;
+    appendLog('quest', fullMsg);
+    speakNarration(fullMsg, true);
 
     if (newHp <= 0) {
       setGameState('GAME_OVER');
-    }
-  };
-
-  const handleAdventureChoice = async (
-    adventureSlot: number,
-    choiceId: string
-  ) => {
-    if (!campaign || resolvingAdventure) return;
-    const adv = campaign.adventures[adventureSlot];
-    const choice = adv?.choices.find((c) => c.id === choiceId);
-    if (!adv || !choice || completedAdventureIds.includes(adv.id)) return;
-
-    setResolvingAdventure(true);
-    setApiError(null);
-
-    try {
-      const response = await fetch(getApiEndpoint('/api/phenom/resolve-adventure'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          level: currentLevel,
-          playerClass: player.playerClass,
-          adventureTitle: adv.title,
-          premise: adv.premise,
-          chosenLabel: choice.label,
-          approach: choice.approach,
-          rewardRelic: adv.rewardRelic,
-          complianceScore: player.complianceScore,
-          backstory: player.backstory,
-          twistRevealed,
-          modelPreference: settings.model,
-        }),
-      });
-      const rawText = await response.text();
-      const data = parseJsonSafe(rawText, response.status);
-      if (!response.ok) {
-        throw new Error(
-          typeof data.error === 'string'
-            ? data.error
-            : 'The hidden chamber resists your attempt.'
-        );
-      }
-
-      const hpDelta = Number(data.hpDelta) || 0;
-      const resolveDelta = Number(data.resolveDelta) || 0;
-      const leverageDelta = Number(data.leverageDelta) || 4;
-      const complianceDelta = Number(data.complianceDelta) || 0;
-
-      const nextHp = Math.min(player.maxHp, Math.max(1, player.hp + hpDelta));
-      setPlayer((p) => ({
-        ...p,
-        hp: nextHp,
-        resolve: Math.min(p.maxResolve, Math.max(0, p.resolve + resolveDelta)),
-        leverage: Math.max(0, p.leverage + leverageDelta),
-        complianceScore: p.complianceScore + complianceDelta,
-        relics: p.relics.includes(adv.rewardRelic)
-          ? p.relics
-          : [...p.relics, adv.rewardRelic],
-      }));
-      const nextCompletedAdvs = [...completedAdventureIds, adv.id];
-      setCompletedAdventureIds(nextCompletedAdvs);
-      soundFx.playUnlock();
-
-      const rawAdvMsg = `${adv.title}: ${data.outcomeNarrative} You stow ${adv.rewardRelic} in your satchel—${adv.bossVulnerabilityNote}`;
-      const updatedCtx = getSurveyContext({ completedAdventureIds: nextCompletedAdvs });
-      const advMsg = updatedCtx ? withRoomSurveyTail(rawAdvMsg, updatedCtx) : rawAdvMsg;
-      appendLog('quest', advMsg);
-      speakNarration(advMsg, true);
-    } catch (err) {
-      setApiError(
-        err instanceof Error ? err.message : 'The chamber stays silent.'
-      );
-    } finally {
-      setResolvingAdventure(false);
     }
   };
 
@@ -1456,11 +1047,21 @@ export default function App() {
       resolve: Math.min(p.maxResolve, p.resolve + 10),
     }));
     soundFx.playUnlock();
+    triggerBicameralPulse({
+      inputText: `Drank restorative spring water at ${currentRoom.name}`,
+      eventType: 'shrine',
+      room: currentRoom,
+      level: currentLevel,
+      floorMap,
+      campaign,
+      complianceScore: player.complianceScore,
+      cooperationIncrement: 1,
+    });
     const updatedCtx = getSurveyContext({ shrineUsed: true });
     const rawShrineMsg =
-      'Coolant mists settle over your wounds as the Calibration Dispenser restores 18 HP and 10 Resolve.';
+      'Cool water and quiet breath settle over your wounds, restoring 18 HP and 10 Resolve.';
     const rawShrineSpoken =
-      'Coolant mists settle over your wounds as the Calibration Dispenser restores eighteen vitality and ten resolve.';
+      'Cool water and quiet breath settle over your wounds, restoring eighteen vitality and ten resolve.';
     appendLog(
       'action',
       updatedCtx ? withRoomSurveyTail(rawShrineMsg, updatedCtx) : rawShrineMsg
@@ -1558,6 +1159,15 @@ export default function App() {
     setPlayer(nextPlayer);
     multiplayerClient.sendTakeItem(currentRoom.code, matchedItem);
     soundFx.playUnlock();
+    triggerBicameralPulse({
+      inputText: `Gathered ${matchedItem} in ${currentRoom.name}`,
+      eventType: 'item',
+      room: currentRoom,
+      level: currentLevel,
+      floorMap,
+      campaign,
+      complianceScore: player.complianceScore,
+    });
 
     const updatedCtx = getSurveyContext({
       takenRoomItems: nextTakenMap,
@@ -1573,6 +1183,10 @@ export default function App() {
     action: 'strike' | 'analyze' | 'leverage' | 'guard'
   ) => {
     if (!combat || !campaign) return;
+
+    if (multiplayerClient.isConnected()) {
+      multiplayerClient.sendBossAction(action);
+    }
 
     const preset = CLASS_PRESETS[player.playerClass];
     let bossHp = combat.hp;
@@ -1597,7 +1211,11 @@ export default function App() {
     } else if (action === 'analyze') {
       if (playerResolve < 4) return;
       playerResolve -= 4;
-      const dmg = 11 + (player.playerClass === 'cryptographer' ? 5 : 2);
+      const dmg =
+        11 +
+        (player.playerClass === 'seraph' || player.playerClass === 'cryptographer'
+          ? 5
+          : 2);
       bossHp = Math.max(0, bossHp - dmg);
       shieldUp = false;
       logParts.push(
@@ -1631,6 +1249,19 @@ export default function App() {
       }));
       setCombat(null);
       setBossDefeated(true);
+      if (multiplayerClient.isConnected()) {
+        multiplayerClient.sendBossDefeated();
+      }
+      triggerBicameralPulse({
+        inputText: `Overcame ${combat.bossName} with ${action}`,
+        eventType: 'combat',
+        room: currentRoom,
+        level: currentLevel,
+        floorMap,
+        campaign,
+        complianceScore: player.complianceScore,
+        coherenceBonus: 8,
+      });
       soundFx.playVictory();
       const rawBossKillMsg = `${logParts.join(' ')} ${combat.bossName} falls silent! ${campaign.boss.defeatText} You salvage 6 Leverage from its core.`;
       const updatedCtx = getSurveyContext({ combat: null, bossDefeated: true });
@@ -1687,6 +1318,16 @@ export default function App() {
       leverage: playerLeverage,
     }));
     setCombat(nextCombatState);
+    triggerBicameralPulse({
+      inputText: `Duel turn (${action}) against ${combat.bossName}`,
+      eventType: 'combat',
+      room: currentRoom,
+      level: currentLevel,
+      floorMap,
+      campaign,
+      complianceScore: player.complianceScore,
+      coherenceBonus: 3,
+    });
     soundFx.playHit();
     const rawCombatTurnMsg = logParts.join(' ');
     const updatedCtx = getSurveyContext({ combat: nextCombatState });
@@ -1714,31 +1355,38 @@ export default function App() {
       const defiant = player.complianceScore < 0;
       speakNarration(
         defiant
-          ? 'You shatter your own audit key inside the Core, crippling the Phenom Protocol and carrying Elena’s final records back into open air.'
-          : 'You hold the equilibrium path across the Extraction Gate, emerging with Elena’s archive intact as the silent ledger ticks beneath your boots.',
+          ? 'The storm of accusing decrees shatters into wild green vines and golden embers. Taking Want by the hand, you step through the Freestanding Door into the Mirror Kingdom.'
+          : 'You speak the Language of Creation backward until every heavy syllable lifts like dawn, whisper that you were never broken, and step beside Want through the Freestanding Door into the Mirror Kingdom.',
         true
       );
       return;
     }
 
     const nextLevel = (currentLevel + 1) as 2 | 3;
-    const willRevealTwist = twistRevealed || nextLevel === 3;
     setLoadingFloor(true);
     setApiError(null);
 
     try {
-      const nextCampaign = await fetchFloorCampaign(
-        nextLevel,
-        player.playerClass,
-        runSeed,
-        player.complianceScore,
-        player.relics,
-        player.backstory,
-        willRevealTwist
+      const shadowMemories = (lazarusMindRef.current?.alpha.shadowLog ?? []).map(
+        (m) => m.input
       );
-      const nextFloorMap = HARD_MAPS[nextLevel];
+      const { floorMap: nextFloorMap, campaign: nextCampaign } =
+        generateBicameralSphere(
+          nextLevel,
+          player.playerClass,
+          runSeed,
+          player.complianceScore,
+          settings.model,
+          shadowMemories
+        );
+
+      if (multiplayerClient.isConnected()) {
+        multiplayerClient.sendSyncCampaign(nextCampaign, nextLevel, nextFloorMap);
+      }
+
       const nextStart = nextFloorMap.startRoomId;
-      const nextStartRoom = getRoomById(nextFloorMap, nextStart) || nextFloorMap.rooms[0];
+      const nextStartRoom =
+        getRoomById(nextFloorMap, nextStart) || nextFloorMap.rooms[0];
       const nextFloorPlayer = { ...player, keysOnFloor: 0 };
       const nextFloorCtx: RoomSurveyContext = {
         floorMap: nextFloorMap,
@@ -1749,13 +1397,46 @@ export default function App() {
         unlockedAdventureIds: [],
         completedAdventureIds: [],
         resolvedDilemmaIds: [],
+        resolvedEncounterIds: [],
         takenRoomItems,
         shrineUsed: false,
         bossDefeated: false,
         combat: null,
       };
 
+      const floorMind = createInitialLazarusMind(
+        nextLevel,
+        nextFloorMap,
+        nextCampaign,
+        nextFloorPlayer.complianceScore
+      );
+      lazarusMindRef.current = {
+        ...floorMind,
+        alpha: {
+          ...floorMind.alpha,
+          turn: (lazarusMindRef.current?.alpha.turn ?? 1) + 1,
+          cooperationCount: lazarusMindRef.current?.alpha.cooperationCount ?? 0,
+          defectionCount: lazarusMindRef.current?.alpha.defectionCount ?? 0,
+          shadowLog: [
+            ...(lazarusMindRef.current?.alpha.shadowLog ?? []).slice(-95),
+            ...floorMind.alpha.shadowLog,
+          ],
+        },
+      };
+      setLazarusMind(lazarusMindRef.current);
+      triggerBicameralPulse({
+        inputText: `Crossed into Sphere ${nextLevel}: ${nextStartRoom.name}`,
+        eventType: 'floor_shift',
+        room: nextStartRoom,
+        level: nextLevel,
+        floorMap: nextFloorMap,
+        campaign: nextCampaign,
+        complianceScore: nextFloorPlayer.complianceScore,
+        coherenceBonus: 8,
+      });
+
       setCurrentLevel(nextLevel);
+      setFloorMap(nextFloorMap);
       setCampaign(nextCampaign);
       setPlayer(nextFloorPlayer);
       setCurrentRoomId(nextStart);
@@ -1764,6 +1445,7 @@ export default function App() {
       setUnlockedAdventureIds([]);
       setCompletedAdventureIds([]);
       setResolvedDilemmaIds([]);
+      setResolvedEncounterIds([]);
       setShrineUsed(false);
       setBossDefeated(false);
       setCombat(null);
@@ -1773,33 +1455,33 @@ export default function App() {
       }
       soundFx.playUnlock();
       const twistLine =
-        'As the Level 2 seal parts and the lift drops into the Core, the vault manifest unspools across the bulkhead glass. Every Key Shard you claimed and every Warden you silenced on Levels 1 and 2 stamped your sworn Oversight cipher onto the Phenom Protocol’s deterrence ledger. You were never dismantling the machine—your descent was the final verification pass arming it, and Elena sabotaged Level 3 specifically to stop an Auditor from completing the seal.';
+        'Beyond the Encampment, the air grows thin and crystalline over cracked salt earth. Here in the Forbidden Solitudes, the Man wept in secret—believing himself monstrous even while sharing bread with fiends and angels alike. Speak the Language of Creation backward, comfort his hidden sorrow, and open the Freestanding Door.';
       if (nextLevel === 3) {
         appendLog('dilemma', twistLine);
       }
       appendLog(
         'narrative',
-        `The gateway elevator lowers you onto Level ${nextLevel}. ${nextCampaign.entryNarrative} You step into [${nextStartRoom.code}] ${nextStartRoom.name}. ${nextStartRoom.description}`
+        `You cross the threshold into Sphere ${nextLevel}. ${nextCampaign.entryNarrative} You step into [${nextStartRoom.code}] ${nextStartRoom.name}. ${nextStartRoom.description}`
       );
       appendLog(
         'quest',
         withRoomSurveyTail(
-          `Your charge on Level ${nextLevel}: ${nextCampaign.overarchingGoal}`,
+          `Your charge in Sphere ${nextLevel}: ${nextCampaign.overarchingGoal}`,
           nextFloorCtx
         )
       );
       speakNarration(
         withRoomSurveyTail(
           nextLevel === 3
-            ? `${twistLine} ${nextCampaign.entryNarrative} Your charge on Level 3: ${nextCampaign.overarchingGoal} You stand in ${nextStartRoom.name}. ${nextStartRoom.description}`
-            : `You descend to Level ${nextLevel}. ${nextCampaign.entryNarrative} Your charge: ${nextCampaign.overarchingGoal} You stand in ${nextStartRoom.name}. ${nextStartRoom.description}`,
+            ? `${twistLine} ${nextCampaign.entryNarrative} Your charge in Sphere 3: ${nextCampaign.overarchingGoal} You stand in ${nextStartRoom.name}. ${nextStartRoom.description}`
+            : `You enter Sphere ${nextLevel}. ${nextCampaign.entryNarrative} Your charge: ${nextCampaign.overarchingGoal} You stand in ${nextStartRoom.name}. ${nextStartRoom.description}`,
           nextFloorCtx
         ),
         true
       );
     } catch (err) {
       setApiError(
-        err instanceof Error ? err.message : 'The descent shaft refuses to open.'
+        err instanceof Error ? err.message : 'The threshold gate refuses to yield.'
       );
     } finally {
       setLoadingFloor(false);
@@ -1850,235 +1532,101 @@ export default function App() {
     appendLog('system', `You say: "${raw}"`);
     setInterpretingInput(true);
 
+    const pulse = triggerBicameralPulse({
+      inputText: raw,
+      eventType: 'command',
+      room: currentRoom,
+      level: currentLevel,
+      floorMap,
+      campaign,
+      complianceScore: player.complianceScore,
+    });
+
     try {
-      const adjacentRooms = (['N', 'S', 'E', 'W'] as Direction[])
-        .map((dir) => {
-          const adj = getAdjacentRoom(floorMap, currentRoom, dir);
-          if (!adj) return null;
-          let locked = false;
-          if (adj.kind === 'adventure' && adj.adventureSlot !== undefined) {
-            const adv = campaign.adventures[adj.adventureSlot];
-            locked = adv ? !unlockedAdventureIds.includes(adv.id) : true;
-          } else if (adj.kind === 'gateway') {
-            locked = !bossDefeated || player.keysOnFloor < floorMap.requiredKeysForGateway;
-          }
-          return {
-            direction: dir,
-            code: adj.code,
-            name: adj.name,
-            kind: adj.kind,
-            locked,
-          };
-        })
-        .filter(Boolean);
-
-      const activeQuestObj =
-        currentRoom.kind === 'quest' && currentRoom.questSlot !== undefined
-          ? campaign.quests[currentRoom.questSlot]
-          : null;
-      const activeDilemmaObj =
-        currentRoom.kind === 'dilemma' &&
-        currentRoom.dilemmaSlot !== undefined &&
-        !resolvedDilemmaIds.includes(campaign.dilemmas[currentRoom.dilemmaSlot]?.id || '')
-          ? campaign.dilemmas[currentRoom.dilemmaSlot]
-          : null;
-      const activeAdventureObj =
-        currentRoom.kind === 'adventure' && currentRoom.adventureSlot !== undefined
-          ? campaign.adventures[currentRoom.adventureSlot]
-          : null;
-
       const currentCtx = getSurveyContext();
       const liveSurvey = currentCtx ? buildRoomSurvey(currentCtx) : null;
+      const roomEncounter =
+        currentRoom.encounterId && campaign.bicameralEncounters
+          ? campaign.bicameralEncounters[currentRoom.encounterId]
+          : undefined;
+      const encounterResolved = Boolean(
+        roomEncounter && resolvedEncounterIds.includes(roomEncounter.id)
+      );
+      const gatewayIsReady =
+        currentRoom.kind === 'gateway' &&
+        bossDefeated &&
+        player.keysOnFloor >= floorMap.requiredKeysForGateway;
 
-      const response = await fetch(getApiEndpoint('/api/phenom/interpret-input'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          playerInput: raw,
-          modelPreference: settings.model,
-          context: {
-            activeTab,
-            level: currentLevel,
-            floorSubtitle: campaign.floorSubtitle,
-            overarchingGoal: campaign.overarchingGoal,
-            currentRoom: {
-              id: currentRoom.id,
-              code: currentRoom.code,
-              name: currentRoom.name,
-              kind: currentRoom.kind,
-              description: currentRoom.description,
-              takeableItems: liveSurvey?.takeableItems ?? [],
-              pointsOfInterest:
-                liveSurvey?.pointsOfInterest ?? currentRoom.pointsOfInterest,
-              usableItems: liveSurvey?.usableItems ?? [],
-              pathwaysSummary: liveSurvey?.pathwaysSummary ?? '',
-              exits: currentRoom.exits,
-              adjacentRooms,
-            },
-            player: {
-              name: player.name,
-              backstory: player.backstory,
-              drive: player.drive,
-              hp: player.hp,
-              maxHp: player.maxHp,
-              resolve: player.resolve,
-              maxResolve: player.maxResolve,
-              leverage: player.leverage,
-              keysOnFloor: player.keysOnFloor,
-              requiredKeys: floorMap.requiredKeysForGateway,
-              complianceScore: player.complianceScore,
-              relics: player.relics,
-              inventory: player.inventory,
-            },
-            twistRevealed,
-            activeQuest: activeQuestObj
-              ? {
-                  title: activeQuestObj.title,
-                  objective: activeQuestObj.objective,
-                  challengePrompt: activeQuestObj.challengePrompt,
-                  actionLabel: activeQuestObj.actionLabel,
-                  completed: completedQuestIds.includes(activeQuestObj.id),
-                }
-              : null,
-            activeDilemma: activeDilemmaObj
-              ? {
-                  title: activeDilemmaObj.title,
-                  gameTheoryType: activeDilemmaObj.gameTheoryType,
-                  opponentName: activeDilemmaObj.opponentName,
-                  scenarioText: activeDilemmaObj.scenarioText,
-                  cooperateLabel: activeDilemmaObj.cooperateLabel,
-                  defectLabel: activeDilemmaObj.defectLabel,
-                }
-              : null,
-            activeAdventure: activeAdventureObj
-              ? {
-                  title: activeAdventureObj.title,
-                  premise: activeAdventureObj.premise,
-                  choices: activeAdventureObj.choices,
-                  completed: completedAdventureIds.includes(activeAdventureObj.id),
-                }
-              : null,
-            activeCombat: combat
-              ? {
-                  bossName: combat.bossName,
-                  hp: combat.hp,
-                  maxHp: combat.maxHp,
-                  nashShieldActive: combat.nashShieldActive,
-                  telegraphedIntent: combat.telegraphedIntent,
-                }
-              : null,
-            shrineAvailable: currentRoom.kind === 'shrine' && !shrineUsed,
-            gatewayReady:
-              currentRoom.kind === 'gateway' &&
-              bossDefeated &&
-              player.keysOnFloor >= floorMap.requiredKeysForGateway,
-            bossDefeated,
-            recentChronicle: chronicle.slice(-4).map((c) => c.text),
-          },
-        }),
+      const parsed = interpretWithOnboardModel({
+        playerInput: raw,
+        model: settings.model,
+        activeTab,
+        level: currentLevel,
+        room: currentRoom,
+        encounter: roomEncounter,
+        encounterResolved,
+        combat,
+        player,
+        aria: pulse.aria,
+        lazarusMind: pulse.mind,
+        shrineAvailable: currentRoom.kind === 'shrine' && !shrineUsed,
+        gatewayReady: gatewayIsReady,
+        takeableItems: liveSurvey?.takeableItems ?? [],
       });
 
-      const rawText = await response.text();
-      const parsed = parseJsonSafe(rawText, response.status);
-      if (!response.ok) {
-        throw new Error(
-          typeof parsed.error === 'string'
-            ? parsed.error
-            : 'The chronicle stirs but cannot decipher your intent.'
-        );
-      }
-
-      const intent = String(parsed.intent || 'narrate');
-      const rawNarration = String(parsed.narratorResponse || '');
       const narration = currentCtx
-        ? withRoomSurveyTail(
-            rawNarration || `You pause inside ${currentRoom.name} and take stock of the chamber.`,
-            currentCtx
-          )
-        : rawNarration;
-      const parsedDirection = String(parsed.direction || '').toUpperCase();
-      const parsedCombatAction = String(parsed.combatAction || '');
-      const parsedTab = String(parsed.tab || '');
+        ? withRoomSurveyTail(parsed.narratorResponse, currentCtx)
+        : parsed.narratorResponse;
 
-      if (intent === 'move' && ['N', 'S', 'E', 'W'].includes(parsedDirection)) {
+      if (parsed.intent === 'move' && parsed.direction) {
         if (activeTab !== 'dungeon') setActiveTab('dungeon');
         if (combat) {
-          const baseBlocked = `${combat.bossName} blocks every exit until the duel is settled.`;
+          const baseBlocked = `${combat.bossName} blocks every exit until the ordeal is settled.`;
           const blockedMsg = currentCtx
             ? withRoomSurveyTail(baseBlocked, currentCtx)
             : baseBlocked;
           appendLog('combat', blockedMsg);
           speakNarration(blockedMsg, true);
         } else {
-          moveDirection(parsedDirection as Direction);
+          moveDirection(parsed.direction);
         }
-      } else if (intent === 'take_item') {
+      } else if (parsed.intent === 'take_item') {
         if (activeTab !== 'dungeon') setActiveTab('dungeon');
-        handleTakeRoomItem(String(parsed.takenItem || raw));
+        handleTakeRoomItem(parsed.takenItem || raw);
       } else if (
-        intent === 'complete_quest' &&
-        activeQuestObj &&
-        !completedQuestIds.includes(activeQuestObj.id)
+        parsed.intent === 'resolve_encounter' &&
+        roomEncounter &&
+        !encounterResolved
       ) {
         if (activeTab !== 'dungeon') setActiveTab('dungeon');
-        handleCompleteQuest(activeQuestObj.slotIndex);
-      } else if (intent === 'use_shrine' && currentRoom.kind === 'shrine' && !shrineUsed) {
+        const idx = Math.min(
+          roomEncounter.choices.length - 1,
+          Math.max(0, parsed.choiceIndex ?? 0)
+        );
+        handleResolveBicameralEncounter(roomEncounter, roomEncounter.choices[idx]);
+      } else if (
+        parsed.intent === 'use_shrine' &&
+        currentRoom.kind === 'shrine' &&
+        !shrineUsed
+      ) {
         if (activeTab !== 'dungeon') setActiveTab('dungeon');
         handleUseShrine();
-      } else if (
-        intent === 'resolve_dilemma' &&
-        activeDilemmaObj &&
-        (parsed.dilemmaMove === 'cooperate' || parsed.dilemmaMove === 'defect')
-      ) {
+      } else if (parsed.intent === 'combat_action' && combat && parsed.combatAction) {
         if (activeTab !== 'dungeon') setActiveTab('dungeon');
-        handleResolveDilemma(activeDilemmaObj, parsed.dilemmaMove);
-      } else if (
-        intent === 'choose_adventure' &&
-        activeAdventureObj &&
-        !completedAdventureIds.includes(activeAdventureObj.id)
-      ) {
-        if (activeTab !== 'dungeon') setActiveTab('dungeon');
-        const matchedChoice =
-          activeAdventureObj.choices.find((c) => c.id === parsed.adventureChoiceId) ||
-          activeAdventureObj.choices[0];
-        if (matchedChoice) {
-          await handleAdventureChoice(activeAdventureObj.slotIndex, matchedChoice.id);
-        } else if (narration) {
-          appendLog('narrative', narration);
-          speakNarration(narration, true);
-        }
-      } else if (
-        intent === 'combat_action' &&
-        combat &&
-        ['strike', 'analyze', 'leverage', 'guard'].includes(parsedCombatAction)
-      ) {
-        if (activeTab !== 'dungeon') setActiveTab('dungeon');
-        handleCombatAction(
-          parsedCombatAction as 'strike' | 'analyze' | 'leverage' | 'guard'
-        );
-      } else if (intent === 'use_gateway' && currentRoom.kind === 'gateway') {
+        handleCombatAction(parsed.combatAction);
+      } else if (parsed.intent === 'use_gateway' && currentRoom.kind === 'gateway') {
         if (activeTab !== 'dungeon') setActiveTab('dungeon');
         await handleUseGateway();
-      } else if (
-        intent === 'open_tab' &&
-        ['dungeon', 'quests', 'codex', 'settings'].includes(parsedTab)
-      ) {
+      } else if (parsed.intent === 'open_tab' && parsed.tab) {
         if (narration) {
           appendLog('narrative', narration);
           speakNarration(narration, true);
         }
-        setActiveTab(parsedTab as WorkspaceTab);
+        setActiveTab(parsed.tab);
       } else if (narration) {
         appendLog('narrative', narration);
         speakNarration(narration, true);
       }
-    } catch (err) {
-      const baseErr =
-        err instanceof Error ? err.message : 'Static clouds the vault chronicle.';
-      const currentCtx = getSurveyContext();
-      const errMsg = currentCtx ? withRoomSurveyTail(baseErr, currentCtx) : baseErr;
-      appendLog('system', errMsg);
-      speakNarration(errMsg, true);
     } finally {
       setInterpretingInput(false);
     }
@@ -2105,7 +1653,7 @@ export default function App() {
     setApiError(null);
     setMicFrameBlocked(false);
 
-    const controller = await startMicCapture({
+    const controller = await startOnboardSpeechRecognition({
       autoStopOnSilence: settings.autoStopMic || settings.handsFreeVoice,
       onLevel: (lvl) => setMicLevel(lvl),
       onError: (msg, blockedByFramePolicy) => {
@@ -2117,39 +1665,12 @@ export default function App() {
         setApiError(msg);
         appendLog('system', msg);
       },
-      onAudioCaptured: async (audioBase64, mimeType) => {
+      onTranscript: async (transcript) => {
         setIsListening(false);
         setMicLevel(0);
         micControllerRef.current = null;
-        setTranscribingVoice(true);
-
-        try {
-          const response = await fetch(getApiEndpoint('/api/phenom/transcribe'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64, mimeType }),
-          });
-          const rawText = await response.text();
-          const data = parseJsonSafe(rawText, response.status);
-          if (!response.ok) {
-            throw new Error(
-              typeof data.error === 'string'
-                ? data.error
-                : 'The vault microphone caught only silence.'
-            );
-          }
-          if (typeof data.transcript === 'string' && data.transcript.trim()) {
-            await submitCommandRef.current(data.transcript);
-          }
-        } catch (err) {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'The vault microphone could not discern your words.';
-          setApiError(msg);
-          appendLog('system', msg);
-        } finally {
-          setTranscribingVoice(false);
+        if (transcript.trim()) {
+          await submitCommandRef.current(transcript);
         }
       },
     });
@@ -2275,6 +1796,22 @@ export default function App() {
         ? 'Defiant'
         : 'Balanced';
 
+  const nexusModal = (
+    <MultiplayerNexus
+      isOpen={showNexusModal}
+      onClose={() => setShowNexusModal(false)}
+      onStartSession={(_roomId, _mode, archetype) => {
+        setSelectedClass(archetype);
+        setShowNexusModal(false);
+        if (!campaign || gameState !== 'PLAYING') {
+          void handleStartNewRun(undefined, archetype);
+        }
+      }}
+      currentRoomState={multiplayerRoom}
+      activePeerId={activePeerId}
+    />
+  );
+
   // ==================== TITLE MENU ====================
   if (gameState === 'TITLE_MENU') {
     return (
@@ -2286,7 +1823,7 @@ export default function App() {
               onClick={() => setShowTitleSettings(false)}
               className="text-lg font-display font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
             >
-              The Phenom Protocol
+              The Testament of Want
             </button>
 
             <nav className="flex items-center gap-6 text-sm font-medium">
@@ -2300,6 +1837,13 @@ export default function App() {
                 }`}
               >
                 Threshold
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNexusModal(true)}
+                className="py-5 border-b-2 border-transparent text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Online Communion
               </button>
               <button
                 type="button"
@@ -2331,43 +1875,43 @@ export default function App() {
             <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
               <div className="lg:col-span-6 space-y-5">
                 <div className="text-xs font-mono text-emerald-400">
-                  Three Sealed Vaults · Shifting Ciphers
+                  Three Spheres · Alpha Game Theory × Beta Story Form · Co-op &amp; Versus
                 </div>
                 <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-50 text-balance">
-                  Walk the Hard Maps Before the Phenom Protocol Closes Its Ledger
+                  Walk the Waste Beside Want Until Lack Opens Into the Mirror Kingdom
                 </h1>
                 <p className="text-sm text-slate-300 leading-relaxed">
-                  You stand above three locked underground levels carved into fixed steel chambers. Every descent weaves new quests, sealed side adventures, strategic dilemmas, and guardians bartering for your compliance. Claim two Key Shards on each floor, break the Arbiter guarding the Gateway, and surface with the truth.
+                  Journey from the Vale of Summoning through the Encampment of Riven Chains into the Forbidden Solitudes. Alpha calculates every Prisoner&apos;s Dilemma and Nash Shield, Beta maps each chamber along the Hero&apos;s Journey, and The Arbiter plots their synthesis onto the living map as ARIA awakens beside you.
                 </p>
                 <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2">
                   <div className="text-xs font-mono text-amber-400">
-                    Dossier · {CLASS_PRESETS[selectedClass].label}
+                    Testimony · {CLASS_PRESETS[selectedClass].label}
                   </div>
                   <p className="text-xs text-slate-200 leading-relaxed">
                     {CLASS_PRESETS[selectedClass].backstory}
                   </p>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    <span className="text-slate-200 font-medium">Drive: </span>
+                    <span className="text-slate-200 font-medium">Vow: </span>
                     {CLASS_PRESETS[selectedClass].drive}
                   </p>
                 </div>
               </div>
 
               <form
-                onSubmit={handleStartNewRun}
+                onSubmit={(e) => void handleStartNewRun(e)}
                 className="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5"
               >
                 <div>
                   <h2 className="text-base font-semibold text-slate-100">
-                    Choose Your Mantle
+                    Choose Your Vessel
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Select how you step across the airlock threshold, or tune your vault core in Settings.
+                    Begin alone or enter Cooperative &amp; Adversarial multiplayer through Online Communion.
                   </p>
                 </div>
 
                 <div className="space-y-2.5">
-                  {(Object.keys(CLASS_PRESETS) as PlayerClass[]).map((cls) => {
+                  {PRIMARY_CLASSES.map((cls) => {
                     const info = CLASS_PRESETS[cls];
                     const active = selectedClass === cls;
                     return (
@@ -2398,7 +1942,7 @@ export default function App() {
                     htmlFor="run-seed"
                     className="block text-xs font-medium text-slate-300 mb-1.5"
                   >
-                    Vault Cipher Seed
+                    Cipher Seed
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -2425,20 +1969,30 @@ export default function App() {
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={loadingFloor}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
-                >
-                  {loadingFloor && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>
-                    {loadingFloor ? 'Unsealing Level 1...' : 'Start Game'}
-                  </span>
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="submit"
+                    disabled={loadingFloor}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
+                  >
+                    {loadingFloor && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>
+                      {loadingFloor ? 'Unsealing Sphere 1...' : 'Start Game'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNexusModal(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold bg-amber-950/60 hover:bg-amber-900/60 border border-amber-700/60 text-amber-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <span>Online Multiplayer</span>
+                  </button>
+                </div>
               </form>
             </div>
           )}
         </main>
+        {nexusModal}
       </div>
     );
   }
@@ -2448,11 +2002,11 @@ export default function App() {
     const won = gameState === 'VICTORY';
     const defiantEnding = player.complianceScore < 0;
     const victoryTitle = defiantEnding
-      ? 'You Shatter Your Own Audit Key'
-      : 'You Emerge as the Ledger’s Living Witness';
+      ? 'Vines Shatter the Iron Decrees'
+      : 'The Freestanding Door Stands Open';
     const victoryBody = defiantEnding
-      ? `Even after learning your earlier Key Shards helped arm the Phenom Protocol, you refused the trap—burning your Oversight cipher inside the Core with ${player.relics.length} salvaged relics and carrying Elena's final records back into open air.`
-      : `Even after discovering your own audit sealed the Phenom Protocol's terms, you held an equilibrium path—crossing the Extraction Gate with ${player.relics.length} relics and Elena's archive intact while the silent ledger ticks beneath your boots.`;
+      ? `Through wild defiance and thorns, you shattered the accusing decrees with ${player.relics.length} salvaged relics. Taking Want by the hand, you step out of hunger into the Mirror Kingdom.`
+      : `Speaking the Language of Creation backward, you lifted every heavy decree into golden dawn with ${player.relics.length} relics intact. Whispering "I was never broken," you and Want step through the Freestanding Door into the Mirror Kingdom.`;
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-6">
@@ -2464,30 +2018,30 @@ export default function App() {
           >
             {won
               ? defiantEnding
-                ? 'DEFIANT SEVERANCE COMPLETE'
-                : 'COMPLIANT EXTRACTION COMPLETE'
+                ? 'THORN RELEASE · MIRROR KINGDOM'
+                : 'TESTIMONY OF WANT · MIRROR KINGDOM'
               : 'CHRONICLE SEVERED'}
           </div>
           <h1 className="text-2xl font-semibold text-slate-50">
-            {won ? victoryTitle : 'Silence Claims the Corridor'}
+            {won ? victoryTitle : 'Silence Claims the Waste'}
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
             {won
               ? victoryBody
-              : `Your strength gave out on Level ${currentLevel}. Should another cipher draw you back inside, fresh quests and trials await across the same cold steel maps.`}
+              : `Your strength gave out in Sphere ${currentLevel}. Should mercy call you back across the threshold, freshly woven spheres and encounters await.`}
           </p>
 
           <div className="grid grid-cols-3 gap-3 py-4 border-y border-slate-800 font-mono text-xs tabular-nums">
             <div>
-              <div className="text-slate-400">Depth Reached</div>
+              <div className="text-slate-400">Sphere Reached</div>
               <div className="text-base font-semibold text-slate-100 mt-0.5">
-                Level {currentLevel}/3
+                Sphere {currentLevel}/3
               </div>
             </div>
             <div>
-              <div className="text-slate-400">Reputation</div>
-              <div className="text-base font-semibold text-slate-100 mt-0.5">
-                {alignmentLabel}
+              <div className="text-slate-400">ARIA Coherence</div>
+              <div className="text-base font-semibold text-cyan-300 mt-0.5">
+                {effectiveAria.coherence}%
               </div>
             </div>
             <div>
@@ -2512,21 +2066,18 @@ export default function App() {
 
   if (!campaign) return null;
 
-  const roomQuest =
-    currentRoom.kind === 'quest' && currentRoom.questSlot !== undefined
-      ? campaign.quests[currentRoom.questSlot]
+  const activeEncounter: BicameralEncounter | undefined =
+    currentRoom.encounterId && campaign.bicameralEncounters
+      ? campaign.bicameralEncounters[currentRoom.encounterId]
       : undefined;
-  const roomDilemma =
-    currentRoom.kind === 'dilemma' && currentRoom.dilemmaSlot !== undefined
-      ? campaign.dilemmas[currentRoom.dilemmaSlot]
-      : undefined;
-  const roomAdventure =
-    currentRoom.kind === 'adventure' && currentRoom.adventureSlot !== undefined
-      ? campaign.adventures[currentRoom.adventureSlot]
-      : undefined;
+  const activeEncounterResolved = Boolean(
+    activeEncounter && resolvedEncounterIds.includes(activeEncounter.id)
+  );
+  const floorEncounters = Object.values(campaign.bicameralEncounters || {});
 
   const gatewayReady =
     bossDefeated && player.keysOnFloor >= floorMap.requiredKeysForGateway;
+  const currentRoomPlot = effectiveMind?.arbiter.plottedNodes[currentRoom.id];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
@@ -2538,7 +2089,7 @@ export default function App() {
             onClick={() => setActiveTab('dungeon')}
             className="text-lg font-display font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            The Phenom Protocol
+            The Testament of Want
           </button>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
@@ -2624,9 +2175,10 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() =>
-                setSettings((s) => ({ ...s, muted: !s.muted }))
-              }
+              onClick={() => {
+                voiceEngine.prime();
+                setSettings((s) => ({ ...s, muted: !s.muted }));
+              }}
               aria-label={settings.muted ? 'Unmute audio' : 'Mute audio'}
               className="p-1.5 text-slate-400 hover:text-slate-100 rounded-md hover:bg-slate-800 transition-colors cursor-pointer"
             >
@@ -2673,17 +2225,21 @@ export default function App() {
                 unlockedAdventureIds={unlockedAdventureIds}
                 completedAdventureIds={completedAdventureIds}
                 resolvedDilemmaIds={resolvedDilemmaIds}
+                resolvedEncounterIds={resolvedEncounterIds}
                 bossDefeated={bossDefeated}
                 keysOnFloor={player.keysOnFloor}
                 disabled={Boolean(combat) || resolvingAdventure || loadingFloor}
                 onMoveToAdjacent={moveDirection}
+                lazarusMind={effectiveMind}
+                peers={multiplayerRoom?.players ?? []}
+                activePeerId={activePeerId}
               />
 
               {/* Directional Movement Pad */}
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex items-center justify-between gap-4">
                 <div className="text-xs text-slate-400 space-y-1">
                   <div className="font-medium text-slate-200">Wayfinding</div>
-                  <p>Step onto adjacent chambers, steer with WASD or arrows, or speak a direction below.</p>
+                  <p>Step onto linked clearings, steer with WASD or arrows, or speak a direction below.</p>
                 </div>
                 <div className="grid grid-cols-3 gap-1 w-28 shrink-0">
                   <div />
@@ -2727,11 +2283,11 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Compact Objective Checklist */}
+              {/* Dynamic Bicameral Encounters Checklist */}
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-slate-200">
-                    Level {currentLevel} Charges
+                    Sphere {currentLevel} Encounters
                   </h3>
                   <button
                     type="button"
@@ -2742,26 +2298,26 @@ export default function App() {
                   </button>
                 </div>
                 <div className="divide-y divide-slate-800 text-xs">
-                  {campaign.quests.map((q) => {
-                    const done = completedQuestIds.includes(q.id);
-                    const room = getRoomById(floorMap, q.roomId);
+                  {floorEncounters.map((enc) => {
+                    const done = resolvedEncounterIds.includes(enc.id);
+                    const room = getRoomById(floorMap, enc.roomId);
                     return (
-                      <div key={q.id} className="py-2 flex items-center justify-between gap-2">
+                      <div key={enc.id} className="py-2 flex items-center justify-between gap-2">
                         <span className={done ? 'text-slate-500 line-through' : 'text-slate-200'}>
-                          [{room?.code}] {q.title}
+                          [{room?.code}] {enc.title}
                         </span>
                         <span className={`font-mono ${done ? 'text-emerald-400' : 'text-amber-400'}`}>
-                          {done ? 'DONE' : 'OPEN'}
+                          {done ? 'WOVEN' : 'OPEN'}
                         </span>
                       </div>
                     );
                   })}
                   <div className="py-2 flex items-center justify-between gap-2">
                     <span className={bossDefeated ? 'text-slate-500 line-through' : 'text-slate-200'}>
-                      [B] {campaign.boss.name}
+                      [C] {campaign.boss.name}
                     </span>
                     <span className={`font-mono ${bossDefeated ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {bossDefeated ? 'FALLEN' : 'GUARDING'}
+                      {bossDefeated ? 'CALMED' : 'GUARDING'}
                     </span>
                   </div>
                 </div>
@@ -2770,20 +2326,7 @@ export default function App() {
 
             {/* Right Main Column */}
             <div className="lg:col-span-8 space-y-5">
-              <AriaEmergencePanel
-                aria={
-                  multiplayerRoom
-                    ? multiplayerRoom.ariaResonance
-                    : {
-                        awakeningStage: 'Dormant Echo',
-                        coherence: 20,
-                        echoCount: 1,
-                        recentEpiphany:
-                          'Want watches from the shadow of the root, discovering that lack is not a curse, but the hollow into which mercy pours.',
-                        unbrokenMemory: ['The first bread was divided upon salt earth.'],
-                      }
-                }
-              />
+              <AriaEmergencePanel aria={effectiveAria} lazarusMind={effectiveMind} />
 
               {multiplayerRoom?.standoff?.active && (
                 <AdversarialStandoffPanel
@@ -2797,7 +2340,7 @@ export default function App() {
                 <section className="bg-rose-950/35 border border-rose-800/80 rounded-xl p-5 space-y-2.5">
                   <div className="flex items-center justify-between gap-4">
                     <span className="text-xs font-mono text-rose-300">
-                      Truth of the Audit · Level 3 Revelation
+                      The Solitudes of the Unmaking · Sphere 3 Revelation
                     </span>
                     <button
                       type="button"
@@ -2808,7 +2351,7 @@ export default function App() {
                     </button>
                   </div>
                   <p className="text-sm text-rose-100/95 leading-relaxed">
-                    Your Oversight seal never came here to dismantle the Phenom Protocol. Every Key Shard you claimed on Levels 1 and 2 countersigned its deterrence ledger—arming the very entity you hunted. Elena sabotaged this Core to stop an Auditor from completing the pass. Finish the descent on your own terms: burn the ledger or strike a bargain at the Gate.
+                    Here in the Forbidden Solitudes, the Man wept in secret—believing himself monstrous while feeding fiends and seraphim alike. The black storm overhead is the tempest of Unforgiven Decrees. Speak the Language of Creation backward, comfort his hidden sorrow, and walk beside Want through the Freestanding Door.
                   </p>
                 </section>
               )}
@@ -2817,11 +2360,11 @@ export default function App() {
               <section className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-mono text-emerald-400">
-                    Chamber [{currentRoom.code}] · Passages: {currentRoom.exits.join(', ')}
+                    Clearing [{currentRoom.code}] · Passages: {currentRoom.exits.join(', ')}
                   </div>
                   <div className="text-xs font-mono text-slate-400">
-                    Keys {player.keysOnFloor}/{floorMap.requiredKeysForGateway} · Arbiter{' '}
-                    {bossDefeated ? 'Vanquished' : 'Active'}
+                    Threads {player.keysOnFloor}/{floorMap.requiredKeysForGateway} · Crucible{' '}
+                    {bossDefeated ? 'Calmed' : 'Active'}
                   </div>
                 </div>
                 <h2 className="text-xl font-semibold text-slate-50">
@@ -2830,6 +2373,23 @@ export default function App() {
                 <p className="text-sm text-slate-300 leading-relaxed">
                   {currentRoom.description}
                 </p>
+
+                {currentRoomPlot && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                      <span className="text-purple-300">
+                        Beta Story Form: {currentRoomPlot.heroStage}
+                      </span>
+                      <span className="text-sky-300">
+                        Alpha Axis: {currentRoomPlot.gameTheoryAxis}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      <span className="text-emerald-400 font-mono">Arbiter: </span>
+                      {currentRoomPlot.arbiterSynthesis}
+                    </p>
+                  </div>
+                )}
 
                 {currentRoomSurvey && (
                   <div className="pt-2.5 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -2886,9 +2446,6 @@ export default function App() {
                               <span className="text-slate-100 font-medium">
                                 {pathway.targetName}
                               </span>
-                              {pathway.locked && pathway.lockNote ? (
-                                <span className="text-amber-300"> ({pathway.lockNote})</span>
-                              ) : null}
                             </span>
                           </li>
                         ))}
@@ -2897,35 +2454,19 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Quest Trigger */}
-                {roomQuest && (
-                  <div className="pt-3 border-t border-slate-800 space-y-2.5">
-                    <div className="text-xs font-mono text-amber-400">
-                      Quest Encounter · {roomQuest.title}
-                    </div>
-                    <p className="text-sm text-slate-200">{roomQuest.challengePrompt}</p>
-                    {completedQuestIds.includes(roomQuest.id) ? (
-                      <div className="text-xs font-mono text-emerald-400">
-                        Charge Fulfilled · Key Shard Claimed
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleCompleteQuest(roomQuest.slotIndex)}
-                        className="px-4 py-2 text-sm font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        {roomQuest.actionLabel}
-                      </button>
-                    )}
+                {/* Settled Bicameral Encounter badge */}
+                {activeEncounter && activeEncounterResolved && (
+                  <div className="pt-3 border-t border-slate-800 text-xs font-mono text-emerald-400">
+                    Bicameral Crossroads Settled · {activeEncounter.title} ({activeEncounter.heroStage} × {activeEncounter.gameTheoryType})
                   </div>
                 )}
 
-                {/* Shrine Trigger */}
+                {/* Hearth / Shrine Trigger */}
                 {currentRoom.kind === 'shrine' && (
                   <div className="pt-3 border-t border-slate-800">
                     {shrineUsed ? (
                       <div className="text-xs font-mono text-slate-400">
-                        The dispenser hums dry; its reserves on this floor are spent.
+                        The hearth coals glow softly; spring water and bread have already been shared here.
                       </div>
                     ) : (
                       <button
@@ -2933,57 +2474,19 @@ export default function App() {
                         onClick={handleUseShrine}
                         className="px-4 py-2 text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        Draw Restorative Mist (+18 HP, +10 Resolve)
+                        Share Hearth Water &amp; Bread (+18 HP, +10 Resolve)
                       </button>
                     )}
                   </div>
                 )}
 
-                {/* Adventure Trigger */}
-                {roomAdventure && (
-                  <div className="pt-3 border-t border-slate-800 space-y-3">
-                    <div className="text-xs font-mono text-amber-400">
-                      Unsealed Adventure · {roomAdventure.title}
-                    </div>
-                    <p className="text-sm text-slate-200 leading-relaxed">
-                      {roomAdventure.premise}
-                    </p>
-                    {completedAdventureIds.includes(roomAdventure.id) ? (
-                      <div className="text-xs font-mono text-emerald-400">
-                        Branch Cleared · Relic Held: {roomAdventure.rewardRelic}
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        {roomAdventure.choices.map((ch) => (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            disabled={resolvingAdventure}
-                            onClick={() =>
-                              handleAdventureChoice(roomAdventure.slotIndex, ch.id)
-                            }
-                            className="text-left p-3 rounded-lg border border-slate-700 bg-slate-950 hover:border-emerald-500 transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            <div className="text-xs font-semibold text-slate-100">
-                              {ch.label}
-                            </div>
-                            <div className="text-[11px] text-slate-400 mt-1">
-                              {ch.riskNote}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Gateway Trigger */}
+                {/* Threshold Door Trigger */}
                 {currentRoom.kind === 'gateway' && (
                   <div className="pt-3 border-t border-slate-800 space-y-3">
                     <div className="text-xs font-mono text-slate-300">
-                      Gateway Seal: {gatewayReady ? 'OPEN' : 'LOCKED'} · Key Shards{' '}
-                      {player.keysOnFloor}/{floorMap.requiredKeysForGateway} · Arbiter{' '}
-                      {bossDefeated ? 'Fallen' : 'Standing'}
+                      Threshold Seal: {gatewayReady ? 'OPEN' : 'SEALED'} · Resonance Threads{' '}
+                      {player.keysOnFloor}/{floorMap.requiredKeysForGateway} · Crucible{' '}
+                      {bossDefeated ? 'Calmed' : 'Active'}
                     </div>
                     {gatewayReady ? (
                       <button
@@ -2995,31 +2498,33 @@ export default function App() {
                         {loadingFloor && <Loader2 className="w-4 h-4 animate-spin" />}
                         <span>
                           {currentLevel === 3
-                            ? 'Open Surface Extraction Gate'
+                            ? 'Step Through the Freestanding Door'
                             : loadingFloor
-                              ? `Unsealing Level ${currentLevel + 1}...`
-                              : `Descend to Level ${currentLevel + 1}`}
+                              ? `Weaving Sphere ${currentLevel + 1}...`
+                              : `Cross Into Sphere ${currentLevel + 1}`}
                         </span>
                       </button>
                     ) : (
                       <p className="text-xs text-amber-300">
-                        You must claim {floorMap.requiredKeysForGateway} Key Shards and vanquish {campaign.boss.name} before this Gateway yields.
+                        Weave {floorMap.requiredKeysForGateway} Resonance Threads from Bicameral Encounters and calm {campaign.boss.name} before this threshold opens.
                       </p>
                     )}
                   </div>
                 )}
               </section>
 
-              {/* Active Game Theory Dilemma Encounter */}
-              {roomDilemma && !resolvedDilemmaIds.includes(roomDilemma.id) && (
-                <DilemmaPanel
-                  dilemma={roomDilemma}
+              {/* Active Unified Bicameral Encounter Panel */}
+              {activeEncounter && !activeEncounterResolved && (
+                <BicameralEncounterPanel
+                  encounter={activeEncounter}
                   showHints={settings.showStrategyHints}
-                  onResolve={(move) => handleResolveDilemma(roomDilemma, move)}
+                  onChoose={(choice) =>
+                    handleResolveBicameralEncounter(activeEncounter, choice)
+                  }
                 />
               )}
 
-              {/* Active Boss Combat */}
+              {/* Active Crucible Combat */}
               {combat && (
                 <CombatPanel
                   combat={combat}
@@ -3175,8 +2680,7 @@ export default function App() {
             campaign={campaign}
             player={player}
             completedQuestIds={completedQuestIds}
-            unlockedAdventureIds={unlockedAdventureIds}
-            completedAdventureIds={completedAdventureIds}
+            resolvedEncounterIds={resolvedEncounterIds}
             bossDefeated={bossDefeated}
             twistRevealed={twistRevealed}
             onBack={() => setActiveTab('dungeon')}
@@ -3322,19 +2826,7 @@ export default function App() {
         )}
       </main>
 
-      <MultiplayerNexus
-        isOpen={showNexusModal}
-        onClose={() => setShowNexusModal(false)}
-        onStartSession={(roomId, mode, archetype) => {
-          setSelectedClass(archetype);
-          setShowNexusModal(false);
-          if (!campaign) {
-            void handleStartNewRun();
-          }
-        }}
-        currentRoomState={multiplayerRoom}
-        activePeerId={activePeerId}
-      />
+      {nexusModal}
     </div>
   );
 }

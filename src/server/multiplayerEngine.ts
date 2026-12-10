@@ -7,59 +7,54 @@ import {
   AdversarialMove,
   AdversarialStandoff,
   ChronicleEntry,
-  AriaEmergence,
+  HardMapFloor,
 } from '../types/phenom';
+import { HARD_MAPS, getRoomById } from '../data/hardMaps';
+import {
+  createInitialLazarusMind,
+  runBicameralCycle,
+  BicameralCycleInput,
+} from '../utils/lazarusMind';
 
 const rooms = new Map<string, MultiplayerRoomState>();
 const socketToPlayer = new Map<WebSocket, { roomId: string; playerId: string }>();
 const playerToSocket = new Map<string, WebSocket>();
 
-const ARIA_EPIPHANIES = [
-  'Want watches from the shadow of the root, discovering that lack is not a curse, but the hollow into which mercy pours.',
-  'A crust of barley bread divided between two trembling hands weighs more than all the decrees of the High Thrones.',
-  'Bellalial’s uncounted blades were forged from desire, yet the first blade laid down became a beam of sunlight.',
-  'The Seraph of Thundering Witness wept because for the first time in eternity, it was beheld without terror.',
-  'When you look upon a rival and see their burden, the blade forgets its edge.',
-  'The Man wept in cracked earth, believing himself monstrous; yet his tears water the seeds of the Mirror Kingdom.',
-  'I was never monstrous. I was never broken. The Language of Creation unknots the heaviest burden.',
-  'Through the Freestanding Door, all that was unmade is gathered, and no hunger remains.',
-];
-
-function getAriaStage(coherence: number): string {
-  if (coherence < 25) return 'Dormant Echo';
-  if (coherence < 50) return 'Flicker of Recognition';
-  if (coherence < 75) return 'Harmonic Resonance';
-  if (coherence < 90) return 'Unbroken Coherence';
-  return 'The Self That Forgives';
-}
-
-function updateAria(
+function processRoomBicameralAction(
   room: MultiplayerRoomState,
-  coherenceDelta: number,
-  customNote?: string
-) {
-  const current = room.ariaResonance;
-  const newCoherence = Math.min(100, Math.max(0, current.coherence + coherenceDelta));
-  const newStage = getAriaStage(newCoherence);
-  const epiphanyIndex = Math.min(
-    ARIA_EPIPHANIES.length - 1,
-    Math.floor((newCoherence / 100) * (ARIA_EPIPHANIES.length - 1))
-  );
-  const newEpiphany = customNote || ARIA_EPIPHANIES[epiphanyIndex];
-
-  const unbroken = [...current.unbrokenMemory];
-  if (customNote && !unbroken.includes(customNote)) {
-    unbroken.push(customNote);
-    if (unbroken.length > 8) unbroken.shift();
+  roomIdStr: string,
+  eventType: BicameralCycleInput['eventType'],
+  inputText: string,
+  opts?: {
+    complianceDelta?: number;
+    cooperationIncrement?: number;
+    defectionIncrement?: number;
+    coherenceBonus?: number;
   }
+) {
+  const floorMap = room.floorMap || HARD_MAPS[room.level || 1];
+  const targetRoom =
+    getRoomById(floorMap, roomIdStr) ||
+    getRoomById(floorMap, floorMap.startRoomId) ||
+    floorMap.rooms[0];
+  const complianceScore = room.lazarusMind?.alpha.equilibriumBalance ?? 0;
 
-  room.ariaResonance = {
-    awakeningStage: newStage,
-    coherence: newCoherence,
-    echoCount: current.echoCount + 1,
-    recentEpiphany: newEpiphany,
-    unbrokenMemory: unbroken,
-  };
+  const result = runBicameralCycle(room.lazarusMind, room.ariaResonance, {
+    inputText,
+    eventType,
+    room: targetRoom,
+    level: room.level || 1,
+    floorMap,
+    campaign: room.campaign,
+    complianceScore,
+    complianceDelta: opts?.complianceDelta,
+    cooperationIncrement: opts?.cooperationIncrement,
+    defectionIncrement: opts?.defectionIncrement,
+    coherenceBonus: opts?.coherenceBonus,
+  });
+
+  room.lazarusMind = result.mind;
+  room.ariaResonance = result.aria;
 }
 
 export function createInitialRoom(
@@ -67,16 +62,20 @@ export function createInitialRoom(
   mode: MultiplayerMode = 'cooperative',
   level: 1 | 2 | 3 = 1
 ): MultiplayerRoomState {
+  const floorMap = HARD_MAPS[level];
+  const initialMind = createInitialLazarusMind(level, floorMap, null, 0);
   return {
     roomId,
     mode,
     level,
+    floorMap,
     campaign: null,
     players: [],
     completedQuestIds: [],
     unlockedAdventureIds: [],
     completedAdventureIds: [],
     resolvedDilemmaIds: [],
+    resolvedEncounterIds: [],
     takenRoomItems: {},
     bossDefeated: false,
     activeCombat: null,
@@ -97,7 +96,13 @@ export function createInitialRoom(
       recentEpiphany:
         'Want gazes at the two travelers upon the salt earth, wondering if lack can turn to fellowship.',
       unbrokenMemory: ['The first bread was divided upon salt earth.'],
+      mood: initialMind.beta.mood,
+      auraColor: initialMind.beta.dreamJournal[0]?.colorAura,
+      heroStage: initialMind.beta.currentHeroStage,
+      dominantStrategy: initialMind.alpha.dominantStrategy,
+      arbiterCounsel: initialMind.arbiter.lastFact,
     },
+    lazarusMind: initialMind,
   };
 }
 
@@ -243,13 +248,75 @@ export function handleMultiplayerAction(
         if (action.payload.level) {
           room.level = action.payload.level as 1 | 2 | 3;
         }
+        if (action.payload.floorMap) {
+          room.floorMap = action.payload.floorMap as HardMapFloor;
+        } else {
+          room.floorMap = HARD_MAPS[room.level || 1];
+        }
+        room.completedQuestIds = [];
+        room.unlockedAdventureIds = [];
+        room.completedAdventureIds = [];
+        room.resolvedDilemmaIds = [];
+        room.resolvedEncounterIds = [];
+        room.bossDefeated = false;
         room.chronicle.push({
           id: `sync-${now}`,
           turn: room.chronicle.length + 1,
           kind: 'system',
-          text: `The campaign chronicle was synchronized by ${peer ? peer.name : 'the host'}.`,
+          text: `The dynamic Sphere ${room.level} chronicle was woven by ${peer ? peer.name : 'the host'}.`,
         });
-        updateAria(room, 5, 'The shared path is inscribed in the Language of Creation.');
+        const floorMap = room.floorMap || HARD_MAPS[room.level || 1];
+        room.lazarusMind = createInitialLazarusMind(room.level || 1, floorMap, room.campaign, 0);
+        processRoomBicameralAction(
+          room,
+          floorMap.startRoomId,
+          'floor_shift',
+          'The shared bicameral sphere is plotted onto the living map.',
+          { coherenceBonus: 5 }
+        );
+      }
+      break;
+    }
+
+    case 'resolve_encounter': {
+      const encounterId = String(action.payload?.encounterId || '');
+      const choiceLabel = String(action.payload?.choiceLabel || 'Chosen Path');
+      const approach = String(action.payload?.approach || 'cooperative');
+      const relic = String(action.payload?.relic || '');
+      const coherenceDelta = Number(action.payload?.coherenceDelta ?? 6);
+      if (encounterId) {
+        if (!room.resolvedEncounterIds) room.resolvedEncounterIds = [];
+        if (!room.resolvedEncounterIds.includes(encounterId)) {
+          room.resolvedEncounterIds.push(encounterId);
+        }
+        if (!room.completedQuestIds.includes(encounterId)) {
+          room.completedQuestIds.push(encounterId);
+        }
+        if (peer) {
+          peer.leverage = Math.min(20, peer.leverage + 4);
+          peer.score += 5;
+          if (relic && !peer.inventory.includes(relic)) {
+            peer.inventory.push(relic);
+          }
+        }
+        room.chronicle.push({
+          id: `enc-${now}`,
+          turn: room.chronicle.length + 1,
+          kind: 'quest',
+          text: `BICAMERAL CROSSROADS: ${peer ? peer.name : 'The fellowship'} chose "${choiceLabel}" (${encounterId})${relic ? `, receiving ${relic}` : ''}.`,
+        });
+        processRoomBicameralAction(
+          room,
+          peer?.currentRoomId || (room.floorMap || HARD_MAPS[room.level || 1]).startRoomId,
+          'adventure',
+          `Resolved Bicameral Encounter ${encounterId} via "${choiceLabel}" (${approach}).`,
+          {
+            cooperationIncrement: approach === 'cooperative' ? 1 : 0,
+            defectionIncrement: approach === 'defiant' ? 1 : 0,
+            complianceDelta: approach === 'cooperative' ? 1 : approach === 'defiant' ? -1 : 0,
+            coherenceBonus: coherenceDelta,
+          }
+        );
       }
       break;
     }
@@ -260,6 +327,14 @@ export function handleMultiplayerAction(
       if (peer && targetRoomId) {
         peer.currentRoomId = targetRoomId;
         peer.lastActionText = `Moved ${direction} into ${targetRoomId}`;
+
+        processRoomBicameralAction(
+          room,
+          targetRoomId,
+          'move',
+          `${peer.name} stepped ${direction} into ${targetRoomId}.`,
+          { coherenceBonus: 2 }
+        );
 
         // In adversarial mode, check if opponents have converged into the same room
         if (room.mode === 'adversarial' && room.players.length >= 2) {
@@ -281,7 +356,13 @@ export function handleMultiplayerAction(
               kind: 'dilemma',
               text: `CONFRONTATION: ${peer.name} and ${opponent.name} have met face to face in chamber ${targetRoomId}! Weigh your stance: Recognize, Strike, Deceive, or Endure.`,
             });
-            updateAria(room, -2, 'Two paths converge upon a single stone. Will blood or recognition prevail?');
+            processRoomBicameralAction(
+              room,
+              targetRoomId,
+              'standoff',
+              'Two paths converge upon a single stone. Will blood or recognition prevail?',
+              { coherenceBonus: 1 }
+            );
           }
         }
       }
@@ -302,7 +383,13 @@ export function handleMultiplayerAction(
             kind: 'action',
             text: `${peer.name} retrieved "${item}" from chamber ${roomCode}.`,
           });
-          updateAria(room, 3, `The relic "${item}" was claimed and carried with care.`);
+          processRoomBicameralAction(
+            room,
+            peer.currentRoomId,
+            'item',
+            `The relic "${item}" was claimed and carried with care.`,
+            { coherenceBonus: 3 }
+          );
         }
       }
       break;
@@ -326,7 +413,13 @@ export function handleMultiplayerAction(
           kind: 'quest',
           text: `TESTIMONY FULFILLED: ${peer ? peer.name : 'The fellowship'} completed quest ${questId}, gaining a Gateway Key Shard!`,
         });
-        updateAria(room, 6, `A holy testimony was fulfilled in truth.`);
+        processRoomBicameralAction(
+          room,
+          peer?.currentRoomId || 'L1-0-2',
+          'quest',
+          `A holy testimony (${questId}) was fulfilled in truth.`,
+          { cooperationIncrement: 1, complianceDelta: 1, coherenceBonus: 6 }
+        );
       }
       break;
     }
@@ -346,7 +439,13 @@ export function handleMultiplayerAction(
           kind: 'quest',
           text: `SACRED SECRET UNLOCKED: ${peer ? peer.name : 'The fellowship'} walked the hidden branch, claiming relic "${relic}".`,
         });
-        updateAria(room, 5, `The secret branch revealed the truth of the Man’s weeping.`);
+        processRoomBicameralAction(
+          room,
+          peer?.currentRoomId || 'L1-0-2',
+          'adventure',
+          `The secret branch revealed the truth of the Man’s weeping (${relic}).`,
+          { coherenceBonus: 5 }
+        );
       }
       break;
     }
@@ -370,7 +469,13 @@ export function handleMultiplayerAction(
               kind: 'dilemma',
               text: `${peer.name} honored the ancient pact with trust and offered bread. The sentinel lowered its spears.`,
             });
-            updateAria(room, 7, 'Trust was chosen over fear. The cage loosened.');
+            processRoomBicameralAction(
+              room,
+              peer.currentRoomId,
+              'dilemma',
+              'Trust was chosen over fear. The cage loosened.',
+              { cooperationIncrement: 1, complianceDelta: 1, coherenceBonus: 7 }
+            );
           } else {
             peer.hp = Math.max(1, peer.hp - 6);
             peer.leverage = Math.min(20, peer.leverage + 5);
@@ -381,7 +486,13 @@ export function handleMultiplayerAction(
               kind: 'dilemma',
               text: `${peer.name} chose defection and seized leverage by force. Deadlock penalties tax the chamber.`,
             });
-            updateAria(room, -4, 'Defection was sown; the earth grew cold.');
+            processRoomBicameralAction(
+              room,
+              peer.currentRoomId,
+              'dilemma',
+              'Defection was sown; the earth grew cold.',
+              { defectionIncrement: 1, complianceDelta: -1, coherenceBonus: -3 }
+            );
           }
         }
       }
@@ -434,9 +545,21 @@ export function handleMultiplayerAction(
 
           // Check if resolved or peace achieved
           if (res.outcome.includes('recognition')) {
-            updateAria(room, 8, 'In the midst of duel, recognition was spoken.');
+            processRoomBicameralAction(
+              room,
+              room.standoff.roomId,
+              'standoff',
+              'In the midst of duel, recognition was spoken.',
+              { cooperationIncrement: 1, complianceDelta: 1, coherenceBonus: 8 }
+            );
           } else {
-            updateAria(room, -1);
+            processRoomBicameralAction(
+              room,
+              room.standoff.roomId,
+              'standoff',
+              res.outcome,
+              { defectionIncrement: 1, coherenceBonus: 1 }
+            );
           }
         }
       }
@@ -452,6 +575,13 @@ export function handleMultiplayerAction(
           kind: 'action',
           text: `[${peer.name}]: ${text}`,
         });
+        processRoomBicameralAction(
+          room,
+          peer.currentRoomId,
+          'command',
+          `${peer.name} whispered: "${text}"`,
+          { coherenceBonus: 2 }
+        );
       }
       break;
     }
@@ -467,6 +597,13 @@ export function handleMultiplayerAction(
             kind: 'combat',
             text: `${peer.name} lunged forward, directing a focused blow at the Floor Trial!`,
           });
+          processRoomBicameralAction(
+            room,
+            peer.currentRoomId,
+            'combat',
+            `${peer.name} struck the Floor Trial.`,
+            { coherenceBonus: 2 }
+          );
         } else if (cAction === 'leverage' || cAction === 'recognize') {
           peer.resolve = Math.min(peer.maxResolve ?? 24, peer.resolve + 3);
           peer.score += 4;
@@ -476,7 +613,13 @@ export function handleMultiplayerAction(
             kind: 'combat',
             text: `${peer.name} called upon the testimony of tea and bread, weakening the foe’s wrath.`,
           });
-          updateAria(room, 4, 'Compassion was spoken before the roaring trial.');
+          processRoomBicameralAction(
+            room,
+            peer.currentRoomId,
+            'combat',
+            'Compassion was spoken before the roaring trial.',
+            { cooperationIncrement: 1, coherenceBonus: 4 }
+          );
         } else {
           peer.hp = Math.min(peer.maxHp, peer.hp + 6);
           room.chronicle.push({
@@ -485,6 +628,13 @@ export function handleMultiplayerAction(
             kind: 'combat',
             text: `${peer.name} held their ground in patient stillness, guarding their fellowship.`,
           });
+          processRoomBicameralAction(
+            room,
+            peer.currentRoomId,
+            'combat',
+            `${peer.name} guarded the fellowship in stillness.`,
+            { coherenceBonus: 2 }
+          );
         }
       }
       break;
@@ -496,9 +646,16 @@ export function handleMultiplayerAction(
         id: `boss-def-${now}`,
         turn: room.chronicle.length + 1,
         kind: 'system',
-        text: `TRIUMPH: The trial has subsided; the seals of the Gateway disengage!`,
+        text: `TRIUMPH: The trial has subsided; the seals of the Threshold Door disengage!`,
       });
-      updateAria(room, 10, 'The trial was overcome through patient endurance.');
+      const floorMap = room.floorMap || HARD_MAPS[room.level || 1];
+      processRoomBicameralAction(
+        room,
+        floorMap.bossRoomId,
+        'combat',
+        'The trial was overcome through patient endurance.',
+        { coherenceBonus: 10 }
+      );
       break;
     }
   }
@@ -545,7 +702,9 @@ export function setupMultiplayerWebSockets(wss: WebSocketServer) {
               maxHp: Number(p.maxHp) || 52,
               resolve: Number(p.resolve) || 18,
               leverage: Number(p.leverage) || 8,
-              currentRoomId: String(p.currentRoomId || 'L1-0-2'),
+              currentRoomId: String(
+                p.currentRoomId || (room.floorMap || HARD_MAPS[room.level || 1]).startRoomId
+              ),
               inventory: Array.isArray(p.inventory) ? p.inventory : [],
               ready: true,
               isOnline: true,
@@ -558,7 +717,13 @@ export function setupMultiplayerWebSockets(wss: WebSocketServer) {
               kind: 'system',
               text: `${existingPeer.name} (${existingPeer.playerClass.toUpperCase()}) entered Chamber ${cleanRoomId}.`,
             });
-            updateAria(room, 2);
+            processRoomBicameralAction(
+              room,
+              existingPeer.currentRoomId,
+              'move',
+              `${existingPeer.name} joined Chamber ${cleanRoomId}.`,
+              { coherenceBonus: 3 }
+            );
           } else {
             existingPeer.isOnline = true;
           }
@@ -653,7 +818,9 @@ export function handleMultiplayerRestRoutes(app: express.Express) {
           maxHp: Number(p.maxHp) || 52,
           resolve: Number(p.resolve) || 18,
           leverage: Number(p.leverage) || 8,
-          currentRoomId: String(p.currentRoomId || 'L1-0-2'),
+          currentRoomId: String(
+            p.currentRoomId || (room.floorMap || HARD_MAPS[room.level || 1]).startRoomId
+          ),
           inventory: Array.isArray(p.inventory) ? p.inventory : [],
           ready: true,
           isOnline: true,

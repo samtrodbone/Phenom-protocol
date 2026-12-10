@@ -1,16 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { GameSettings, NarratorVoice, OnboardableModel } from '../types/phenom';
 import {
   MicDiagnosticResult,
   diagnoseMicPermission,
+  voiceEngine,
 } from '../utils/voiceEngine';
+import { soundFx } from '../utils/soundFx';
 
 const VOICE_OPTIONS: Array<{ id: NarratorVoice; label: string; note: string }> = [
-  { id: 'Charon', label: 'Charon', note: 'Deep, measured vault chronicler' },
-  { id: 'Kore', label: 'Kore', note: 'Clear, calm sentinel cadence' },
+  { id: 'Charon', label: 'Charon', note: 'Deep, measured chronicler' },
+  { id: 'Kore', label: 'Kore', note: 'Clear, calm witness cadence' },
   { id: 'Fenrir', label: 'Fenrir', note: 'Gravelled veteran register' },
-  { id: 'Puck', label: 'Puck', note: 'Quick, sharp-witted courier' },
-  { id: 'Zephyr', label: 'Zephyr', note: 'Soft, resonant relay tone' },
+  { id: 'Puck', label: 'Puck', note: 'Quick, keen companion tone' },
+  { id: 'Zephyr', label: 'Zephyr', note: 'Soft, resonant dawn register' },
 ];
 
 interface SettingsViewProps {
@@ -31,6 +33,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [testingMic, setTestingMic] = useState(false);
   const [micDiag, setMicDiag] = useState<MicDiagnosticResult | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    return voiceEngine.subscribeStatus(setVoiceStatus);
+  }, []);
 
   const handleTestMic = async () => {
     setTestingMic(true);
@@ -48,13 +55,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-xs font-mono text-emerald-400">
-            In-Vault Calibration Console
+            Zero-API Local Architecture
           </div>
           <h2 className="text-2xl font-semibold text-slate-100 tracking-tight mt-0.5">
-            Operator & Protocol Settings
+            Onboard Cognition &amp; Chronicle Settings
           </h2>
           <p className="text-sm text-slate-300 mt-1 leading-relaxed">
-            You kneel beside the brass calibration console. Every rule governing how the vault weaves new chambers, speaks aloud through its intercoms, and records your chronicle is tuned right here.
+            Every map, Bicameral Encounter, spoken reply, and emergent reflection in ARIA runs through your small onboard cognition and language model directly on this device—no external APIs or quotas.
           </p>
         </div>
         {onBack && (
@@ -68,73 +75,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </div>
 
-      {/* Weaver Engine Selection (Strictly On-Boardable Models) */}
+      {/* Onboard Small Cognition & Language Engine */}
       <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
         <div>
           <h3 className="text-base font-semibold text-slate-100">
-            01. Vault Weaver Core
+            01. Onboard Small Language &amp; Cognition Model
           </h3>
           <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-            Choose which fully on-boardable synthesis core shapes unseen floors, quests, and side adventures. Changes take effect on the next floor you generate or when you begin a new descent.
+            Choose the onboard model profile driving Alpha’s game-theory evaluation, Beta’s Hero’s Journey prose, and local trigram semantic intent decoding.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <button
             type="button"
-            onClick={() => setModel('gemini-3.1-flash-lite')}
+            onClick={() => setModel('lazarus-bicameral-slm')}
             className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-              settings.model === 'gemini-3.1-flash-lite'
+              settings.model === 'lazarus-bicameral-slm'
                 ? 'border-emerald-500 bg-emerald-950/30'
                 : 'border-slate-800 bg-slate-950 hover:border-slate-700'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-slate-100">
-                Swift Weaver (Flash-Lite)
+                Lazarus Bicameral SLM (Rich)
               </span>
               <span className="text-xs font-mono text-emerald-400">
-                {settings.model === 'gemini-3.1-flash-lite' ? 'ACTIVE' : 'SELECT'}
+                {settings.model === 'lazarus-bicameral-slm' ? 'ACTIVE' : 'SELECT'}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-              A nimble, lightweight core built for rapid floor weaving and steady throughput across long expeditions.
+              Full onboard Markov narrative synthesis trained continuously on Alpha’s Shadow Log and Beta’s Dream Journal with zero network calls.
             </p>
           </button>
 
           <button
             type="button"
-            onClick={() => setModel('gemini-4-hydrogen')}
+            onClick={() => setModel('lazarus-micro-slm')}
             className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-              settings.model === 'gemini-4-hydrogen'
+              settings.model === 'lazarus-micro-slm'
                 ? 'border-emerald-500 bg-emerald-950/30'
                 : 'border-slate-800 bg-slate-950 hover:border-slate-700'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-slate-100">
-                Hydrogen Core (Standard)
+                Lazarus Micro SLM (Brisk)
               </span>
               <span className="text-xs font-mono text-emerald-400">
-                {settings.model === 'gemini-4-hydrogen' ? 'ACTIVE' : 'SELECT'}
+                {settings.model === 'lazarus-micro-slm' ? 'ACTIVE' : 'SELECT'}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-              The standard vault architect—weaving slightly richer strategic framing while remaining fully on-boardable.
+              Compact, ultra-fast onboard intent &amp; story weaving tuned for tight tactical turns and minimal narration length.
             </p>
           </button>
         </div>
       </section>
 
-      {/* Voice Link & Acoustic Intercom */}
+      {/* Onboard Voice & Microphone */}
       <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-base font-semibold text-slate-100">
-              02. Spoken Chronicle & Microphone Link
+              02. Onboard Spoken Voice &amp; Local Microphone
             </h3>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              When active, the vault intercom speaks every chamber description, discovery, and narrator reply aloud while listening to your voice through the microphone button below the chronicle.
+              Speaks aloud via your device’s built-in speech synthesizer and listens through your browser’s local speech recognizer with zero cloud transmission.
             </p>
           </div>
           <button
@@ -157,62 +164,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="pt-4 border-t border-slate-800 space-y-2.5">
           <div className="text-xs font-medium text-slate-200">
-            Intercom Voice Source
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateSettings({ ...settings, voiceEngineMode: 'gemini' })
-              }
-              className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer ${
-                settings.voiceEngineMode === 'gemini'
-                  ? 'border-emerald-500 bg-emerald-950/30'
-                  : 'border-slate-800 bg-slate-950 hover:border-slate-700'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-100">
-                  Vault Intercom (Gemini Voice)
-                </span>
-                <span className="text-[11px] font-mono text-emerald-400">
-                  {settings.voiceEngineMode === 'gemini' ? 'ACTIVE' : 'SELECT'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Rich dramatic narration with selectable voice registers; shifts smoothly to local terminal speech if quota pauses.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateSettings({ ...settings, voiceEngineMode: 'browser' })
-              }
-              className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer ${
-                settings.voiceEngineMode === 'browser'
-                  ? 'border-emerald-500 bg-emerald-950/30'
-                  : 'border-slate-800 bg-slate-950 hover:border-slate-700'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-100">
-                  Terminal Synth (Local Browser)
-                </span>
-                <span className="text-[11px] font-mono text-emerald-400">
-                  {settings.voiceEngineMode === 'browser' ? 'ACTIVE' : 'SELECT'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Speaks instantly through your device&apos;s own synthesizer with zero transmission quota limits.
-              </p>
-            </button>
-          </div>
-        </div>
-
-        <div className="pt-4 border-t border-slate-800 space-y-2.5">
-          <div className="text-xs font-medium text-slate-200">
-            Chronicler Voice Register
+            Chronicler Cadence Register (Onboard Synth)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
             {VOICE_OPTIONS.map((v) => {
@@ -248,7 +200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Auto-Send Mic After Pause
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Stops listening automatically once you finish speaking a command, or switch off to tap the microphone manually when done.
+              Stops listening automatically once you finish speaking a phrase, or switch to manual toggle.
             </p>
           </div>
           <button
@@ -275,7 +227,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Hands-Free Listening Loop
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Once you open the microphone, automatically re-opens the channel after each spoken narrator reply so you can converse continuously.
+              Automatically re-opens local speech recognition after each spoken reply.
             </p>
           </div>
           <button
@@ -300,10 +252,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="text-sm font-semibold text-slate-100">
-                Microphone Seal Check
+                Microphone Check
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Tests whether this viewing frame permits microphone access and prompts your browser if needed.
+                Verifies whether your browser grants local microphone access inside this tab.
               </p>
             </div>
             <button
@@ -325,16 +277,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }`}
             >
               <p>{micDiag.message}</p>
-              {micDiag.blockedByFramePolicy && (
-                <a
-                  href={typeof window !== 'undefined' ? window.location.href : '/'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-block font-semibold text-emerald-300 hover:text-emerald-200 underline"
-                >
-                  Open Vault in Full Browser Tab
-                </a>
-              )}
             </div>
           )}
         </div>
@@ -345,34 +287,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              03. Acoustic Telemetry Signals
+              03. Audio Output
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Mutes or restores both synthesized chamber chimes and spoken intercom narration.
+              Mutes or restores chimes, ambient score, and spoken narration.
             </p>
+            {voiceStatus && (
+              <p className="text-xs font-mono text-emerald-400 mt-1">
+                {voiceStatus}
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateSettings({ ...settings, muted: !settings.muted })
-            }
-            className={`px-4 py-2 text-xs font-mono font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              !settings.muted
-                ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
-                : 'bg-slate-950 border-slate-700 text-slate-400'
-            }`}
-          >
-            {settings.muted ? 'MUTED' : 'ACTIVE'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (settings.muted) {
+                  onUpdateSettings({
+                    ...settings,
+                    muted: false,
+                    voiceNarration: true,
+                    ambientMusic: true,
+                  });
+                }
+                voiceEngine.prime();
+                soundFx.setMuted(false);
+                soundFx.playUnlock();
+                if (settings.ambientMusic) {
+                  soundFx.setMusicEnabled(true);
+                  soundFx.startAmbientMusic();
+                }
+                voiceEngine.enqueueSpeech(
+                  'The Testament of Want awaits. Can you hear the chronicler?',
+                  settings.narratorVoice,
+                  true,
+                  settings.voiceEngineMode
+                );
+              }}
+              className="px-3 py-2 text-xs font-mono font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Test Voice &amp; Sound
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ ...settings, muted: !settings.muted })
+              }
+              className={`px-4 py-2 text-xs font-mono font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !settings.muted
+                  ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
+                  : 'bg-slate-950 border-slate-700 text-slate-400'
+              }`}
+            >
+              {settings.muted ? 'MUTED' : 'ACTIVE'}
+            </button>
+          </div>
         </div>
 
         <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              04. Ominous Vault Score
+              04. Atmospheric Score
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Plays a low, repetitive atmospheric drone and motif through the steel chambers, softening automatically when the chronicler speaks.
+              Plays a low, ominous repetitive motif synthesized locally, softening when the narrator speaks.
             </p>
           </div>
           <button
@@ -396,10 +374,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              05. Narrator Equilibrium Counsel
+              05. Alpha Equilibrium Counsel
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              When active, the chronicler whispers a brief reading of your counterparty&apos;s likely strategy before you commit inside Dilemma rooms.
+              Displays Alpha’s game-theory reading inside Bicameral Encounters before you commit.
             </p>
           </div>
           <button
@@ -423,10 +401,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              06. Chronicle Scroll Lock
+              06. Chronicle Auto-Scroll
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Automatically advances the chronicle parchment to the newest entry whenever you act.
+              Automatically keeps the newest chronicle entry in view.
             </p>
           </div>
           <button
@@ -448,16 +426,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Vault Memory */}
+      {/* Local Memory */}
       <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h3 className="text-sm font-semibold text-slate-100">
-            07. Vault Memory Ledger
+            07. Local Chronicle Memory
           </h3>
           <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
             {hasSavedRun
-              ? 'Your current expedition is etched into local vault memory so you can resume without losing progress.'
-              : 'No active expedition is currently stored in local vault memory.'}
+              ? 'Your current expedition and ARIA’s emergent memories are saved in browser storage.'
+              : 'No active expedition is currently stored.'}
           </p>
         </div>
 
