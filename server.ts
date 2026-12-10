@@ -653,7 +653,7 @@ app.post('/api/phenom/generate-floor', async (req: Request, res: Response) => {
     });
   } catch (error) {
     const parsedErr = parseGeminiError(error);
-    console.warn(`Phenom floor error (${parsedErr.status}): ${parsedErr.message}`);
+    console.log(`[Phenom Floor] Generation notice (${parsedErr.status}): ${parsedErr.message}`);
     res.status(parsedErr.status).json({ error: parsedErr.message });
   }
 });
@@ -731,7 +731,7 @@ app.post('/api/phenom/resolve-adventure', async (req: Request, res: Response) =>
     });
   } catch (error) {
     const parsedErr = parseGeminiError(error);
-    console.warn(`Phenom adventure error (${parsedErr.status}): ${parsedErr.message}`);
+    console.log(`[Phenom Adventure] Resolution notice (${parsedErr.status}): ${parsedErr.message}`);
     res.status(parsedErr.status).json({ error: parsedErr.message });
   }
 });
@@ -852,13 +852,13 @@ app.post('/api/phenom/interpret-input', async (req: Request, res: Response) => {
     });
   } catch (error) {
     const parsedErr = parseGeminiError(error);
-    console.warn(`Phenom interpret error (${parsedErr.status}): ${parsedErr.message}`);
+    console.log(`[Phenom Interpret] Input interpretation notice (${parsedErr.status}): ${parsedErr.message}`);
     res.status(parsedErr.status).json({ error: parsedErr.message });
   }
 });
 
 const ttsCache = new Map<string, string>();
-let liteTtsCooldownUntil = 0;
+let globalTtsCooldownUntil = 0;
 
 function cacheTtsClip(key: string, base64Audio: string) {
   if (ttsCache.has(key)) ttsCache.delete(key);
@@ -883,6 +883,16 @@ app.post('/api/phenom/speak', async (req: Request, res: Response) => {
     const cached = ttsCache.get(cacheKey);
     if (cached) {
       res.json({ audioBase64: cached, mimeType: 'audio/wav' });
+      return;
+    }
+
+    const now = Date.now();
+    if (now < globalTtsCooldownUntil) {
+      res.json({
+        audioBase64: null,
+        fallbackToBrowser: true,
+        cooldownMs: Math.max(1000, globalTtsCooldownUntil - now),
+      });
       return;
     }
 
@@ -916,28 +926,45 @@ app.post('/api/phenom/speak', async (req: Request, res: Response) => {
       });
 
     let response;
-    const now = Date.now();
-    if (now < liteTtsCooldownUntil) {
-      response = await runWithRetry(() => invokeTts('gemini-3.8-flash-tts'), 1, 600);
-    } else {
+    try {
+      response = await invokeTts('gemini-3.8-flash-lite-tts');
+    } catch (liteErr) {
+      const info = parseGeminiError(liteErr);
+      if (info.status === 429) {
+        globalTtsCooldownUntil = Date.now() + 60_000;
+        console.log('[Phenom Voice] Transmission quota resting; rerouting to local acoustic synthesis');
+        res.json({
+          audioBase64: null,
+          fallbackToBrowser: true,
+          cooldownMs: 60_000,
+        });
+        return;
+      }
+
       try {
-        response = await invokeTts('gemini-3.8-flash-lite-tts');
-      } catch (liteErr) {
-        const info = parseGeminiError(liteErr);
-        if (!info.isTransient && info.status !== 404) {
-          throw liteErr;
+        response = await invokeTts('gemini-3.8-flash-tts');
+      } catch (fallbackErr) {
+        const fallbackInfo = parseGeminiError(fallbackErr);
+        if (fallbackInfo.status === 429) {
+          globalTtsCooldownUntil = Date.now() + 60_000;
         }
-        if (info.status === 429) {
-          liteTtsCooldownUntil = Date.now() + 90_000;
-        }
-        response = await runWithRetry(() => invokeTts('gemini-3.8-flash-tts'), 1, 600);
+        res.json({
+          audioBase64: null,
+          fallbackToBrowser: true,
+          cooldownMs: 60_000,
+        });
+        return;
       }
     }
 
     const base64Audio =
-      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      response?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!base64Audio) {
-      res.status(502).json({ error: 'The acoustic relay returned silence.' });
+      res.json({
+        audioBase64: null,
+        fallbackToBrowser: true,
+        cooldownMs: 15_000,
+      });
       return;
     }
 
@@ -948,7 +975,16 @@ app.post('/api/phenom/speak', async (req: Request, res: Response) => {
     });
   } catch (error) {
     const parsedErr = parseGeminiError(error);
-    console.warn(`Phenom TTS error (${parsedErr.status}): ${parsedErr.message}`);
+    if (parsedErr.status === 429) {
+      globalTtsCooldownUntil = Date.now() + 60_000;
+      res.json({
+        audioBase64: null,
+        fallbackToBrowser: true,
+        cooldownMs: 60_000,
+      });
+      return;
+    }
+    console.log(`[Phenom Voice] Speech relay status (${parsedErr.status}): ${parsedErr.message}`);
     res.status(parsedErr.status).json({ error: parsedErr.message });
   }
 });
@@ -1021,7 +1057,7 @@ app.post('/api/phenom/transcribe', async (req: Request, res: Response) => {
     res.json({ transcript });
   } catch (error) {
     const parsedErr = parseGeminiError(error);
-    console.warn(`Phenom transcribe error (${parsedErr.status}): ${parsedErr.message}`);
+    console.log(`[Phenom Transcribe] Voice relay notice (${parsedErr.status}): ${parsedErr.message}`);
     res.status(parsedErr.status).json({ error: parsedErr.message });
   }
 });

@@ -141,10 +141,21 @@ class VoiceEngine {
         }
 
         const data = (await response.json()) as {
-          audioBase64?: string;
+          audioBase64?: string | null;
           mimeType?: string;
+          fallbackToBrowser?: boolean;
+          cooldownMs?: number;
         };
-        if (!data.audioBase64 || myGen !== this.generationId) continue;
+
+        if (data.fallbackToBrowser || !data.audioBase64) {
+          if (data.cooldownMs) {
+            this.geminiCooldownUntil = Date.now() + data.cooldownMs;
+          }
+          await this.playBrowserSpeech(next.text, myGen);
+          continue;
+        }
+
+        if (myGen !== this.generationId) continue;
 
         const mimeType = data.mimeType || 'audio/wav';
         this.cacheClip(cacheKey, data.audioBase64, mimeType);
